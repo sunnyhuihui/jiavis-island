@@ -35,6 +35,7 @@ public final class ActivityReader {
     private struct Log {
         var session: AgentSession
         var child: String?
+        var turnID: String?
         var offset: UInt64 = 0
         var seenSize: UInt64 = 0  // Includes incomplete records after the last newline.
         var inode: UInt64 = 0
@@ -138,7 +139,8 @@ public final class ActivityReader {
                 if skipped && codex && log.session.isLive && log.session.startedAt == nil
                     && now.timeIntervalSince(log.session.updatedAt) < 900 {
                     log.session.startedAt = try? recoverStart(handle, before: tailOffset, tail: data,
-                                                             end: log.session.updatedAt, budget: &recoveryBudget)
+                                                             end: log.session.updatedAt, turnID: log.turnID,
+                                                             budget: &recoveryBudget)
                 }
                 log.seenSize = tailOffset + UInt64(data.count)
                 log.modified = modified
@@ -158,13 +160,44 @@ public final class ActivityReader {
         return AgentSession.merge(regular, now:now)
     }
 
+    /// Search for an earlier event in this same turn. A miss only moves the next
+    /// probe, never the actual scan boundary. Skip over output only on a verified hit.
+    private func earlierEvent(_ file: FileHandle, before end: Int, turn: String, budget: inout Int) throws -> Int {
+        var low = 0
+        var high = end
+        let needle = Data(turn.utf8)
+        let length = 64 * 1024
+        while high - low > 1024 * 1024, budget >= length {
+            let middle = low + (high - low) / 2
+            try file.seek(toOffset: UInt64(middle))
+            let block = try file.read(upToCount: length) ?? Data()
+            bytesRead += UInt64(block.count)
+            budget -= length
+            let previousHigh = high
+            var start = 0
+            while let stop = block[start...].firstIndex(of: 10) {
+                defer { start = stop + 1 }
+                guard start > 0, stop - start < 16384,
+                      block.range(of: needle, in: start..<stop) != nil,
+                      let row = try? JSONSerialization.jsonObject(with: block[start..<stop]) as? [String:Any],
+                      row["type"] as? String == "event_msg",
+                      let event = row["payload"] as? [String:Any], event["turn_id"] as? String == turn else { continue }
+                high = middle + stop + 1
+                break
+            }
+            if high == previousHigh { low = middle + length }
+        }
+        return high
+    }
+
     /// Find turn markers in bounded reverse blocks. Never decode the intervening tool output.
     private func recoverStart(_ file: FileHandle, before offset: UInt64, tail: Data, end: Date,
-                              budget: inout Int) throws -> Date? {
+                              turnID: String?, budget: inout Int) throws -> Date? {
         var cursor = Int(offset)
+        if let turnID { cursor = try earlierEvent(file, before: cursor, turn: turnID, budget: &budget) }
         let limit = max(0, cursor - 16 * 1024 * 1024)
-        var fragment = Data(tail.prefix(while: { $0 != 10 }).prefix(16384))
-        let marker = Data(#""task_started""#.utf8)
+        var fragment = cursor == Int(offset) ? Data(tail.prefix(16384).prefix(while: { $0 != 10 })) : Data()
+        let marker = Data(#"_started""#.utf8)
         let newline = Data([10])
         while cursor > limit, budget > 0 {
             let length = min(512 * 1024, cursor - limit, budget)
@@ -182,7 +215,8 @@ public final class ActivityReader {
                 let hi = block.range(of: newline, in: upper..<block.count)?.lowerBound ?? block.count
                 guard hi - lo <= 16384, let row = try? JSONSerialization.jsonObject(with:block[lo..<hi]) as? [String:Any],
                       row["type"] as? String == "event_msg", let event = row["payload"] as? [String:Any],
-                      event["type"] as? String == "task_started" else { continue }
+                      let kind = event["type"] as? String, kind == "task_started" || kind == "turn_started" else { continue }
+                if let turnID, let other = event["turn_id"] as? String, other != turnID { return nil }
                 if let date = Self.timestamp(event["started_at"]), date <= end { return date }
                 if let raw = row["timestamp"] as? String, let date = dates.date(from:raw) ?? plain.date(from:raw),
                    date <= end { return date }
@@ -255,6 +289,14 @@ public final class ActivityReader {
         }
         if codex {
             let event = payload["type"] as? String
+            if kind == "event_msg", let turn = payload["turn_id"] as? String,
+               !turn.isEmpty, turn.utf8.count <= 128 {
+                if let previous = log.turnID, previous != turn {
+                    log.session.startedAt = nil
+                    log.session.observedAt = time
+                }
+                log.turnID = turn
+            }
             switch event {
             case "task_started", "turn_started":
                 mark(.working, "正在处理", begin: Self.timestamp(payload["started_at"]) ?? time)
