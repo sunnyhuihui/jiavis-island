@@ -154,11 +154,14 @@ struct LauncherView: View {
                             }.lineLimit(1).padding(.horizontal, 14).frame(height: 48)
                                 .background(index == model.selection ? Color.jade.opacity(0.12) : .clear,
                                             in: RoundedRectangle(cornerRadius: 12)).contentShape(Rectangle())
-                        }.buttonStyle(.plain).id(index)
+                        }.buttonStyle(.plain)
                     }
                 }.padding(.horizontal, 25)
-            }.onChange(of: model.selection) { scroll.scrollTo($0) }
-                .onChange(of: model.query) { _ in scroll.scrollTo(0, anchor: .top) }
+            }.onChange(of: model.selection) { index in
+                if model.results.indices.contains(index) { scroll.scrollTo(model.results[index].location) }
+            }.onChange(of: model.query) { _ in
+                if let first = model.results.first { scroll.scrollTo(first.location, anchor: .top) }
+            }
         }
     }
 }

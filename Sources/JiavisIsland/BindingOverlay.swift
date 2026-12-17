@@ -108,11 +108,14 @@ struct BindingOverlay: View {
                                      running:model.running.contains(target.location),
                                      bound:model.bindings[key]?.location == target.location) {
                             model.select(target)
-                        }.id(index)
+                        }
                     }
                 }.padding(.horizontal,9)
-            }.onChange(of:model.selection) { scroll.scrollTo($0) }
-                .onChange(of:model.query) { _ in scroll.scrollTo(0, anchor:.top) }
+            }.onChange(of: model.selection) { index in
+                if model.results.indices.contains(index) { scroll.scrollTo(model.results[index].location) }
+            }.onChange(of: model.query) { _ in
+                if let first = model.results.first { scroll.scrollTo(first.location, anchor: .top) }
+            }
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
     }
 

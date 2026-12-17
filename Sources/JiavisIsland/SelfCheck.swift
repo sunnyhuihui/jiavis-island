@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import SwiftUI
 import IslandCore
 import Carbon
 
@@ -11,6 +12,39 @@ enum SelfCheck {
             RunLoop.main.run(until: Date().addingTimeInterval(0.025))
         }
         return test()
+    }
+
+    /// Catch stale LazyVStack rows when a different result takes the same position.
+    /// Render the native view offscreen, without reading the desktop or using fixed pixel baselines.
+    @MainActor private static func searchResults(_ model: Launcher, first: LinkTarget, second: LinkTarget) {
+        let scene = NSHostingView(rootView: LauncherView(model: model).frame(width: 1096, height: 504))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1096, height: 504),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = scene
+        func layout() {
+            scene.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date() + 0.08)
+            scene.layoutSubtreeIfNeeded()
+        }
+        func render(_ item: LinkTarget) -> Data {
+            model.results = [item]
+            layout()
+            let image = scene.bitmapImageRepForCachingDisplay(in: scene.bounds)!
+            scene.cacheDisplay(in: scene.bounds, to: image)
+            return Data(bytes: image.bitmapData!, count: image.bytesPerRow * image.pixelsHigh)
+        }
+        layout()
+        for picker in [true, false] {
+            if picker { model.previewPicker(24, applications: [first, second]) }
+            else { model.stopSearch(); model.searching = true; model.results = [first, second] }
+            layout()
+            let before = render(first)
+            let changed = render(second)
+            let restored = render(first)
+            precondition(before != changed && changed != restored, "Search result row did not redraw")
+        }
+        model.stopSearch()
+        window.contentView = nil
     }
 
     static func run() throws {
@@ -90,6 +124,11 @@ enum SelfCheck {
         launcher.stopSearch()
         precondition(launcher.pickerKey == nil && launcher.bindings[0] == nil)
         print("✓ 页内应用选择、边界定位、搜索排序、绑定持久化和取消")
+
+        MainActor.assumeIsolated {
+            searchResults(Launcher(library: shelf), first: calc, second: target)
+        }
+        print("✓ 应用浮层与空格搜索在同一位置切换结果时重新绘制")
 
         let migration = UserDefaults(suiteName:suite + ".upgrade")!
         defer { migration.removePersistentDomain(forName:suite + ".upgrade") }
