@@ -388,6 +388,34 @@ try fixture("Turn clocks survive tools, restart and idle polling") { root in
     let result = reader.poll(now:now,changed:[claude]).first { $0.id == "claude:a" }
     check(result?.clockText(at:now+5) == "用时 00:49", "tool results do not restart Claude clock")
 }
+try fixture("Long-running Codex turn with a distant start") { root in
+    let reader = ActivityReader(home:root)
+    let folder = reader.locations[0]
+    try LocalData.ensure(folder)
+    let log = folder.appendingPathComponent("rollout-long.jsonl")
+    func message(_ kind: String, _ id: String, at offset: Double) throws -> Data {
+        try record("event_msg", ["payload":["type":kind,"turn_id":id,
+                   "item":["type":"Reasoning"]]],at:offset)
+    }
+    let start = try message("task_started","active",at:-5400)
+    let note = try message("item_completed","active",at:-1)
+    let block = Data(repeating:97,count:8192) + Data([10]) + note
+    var data = try message("task_started","old",at:-9000) + start
+    for _ in 0..<2304 { data.append(block) }
+    try data.write(to:log)
+    let active = reader.poll(now:now)[0]
+    check(active.clockText(at:now) == "已用 1:30:00", "recover the active start beyond 16 MiB")
+    check(reader.bytesRead < 4 * 1024 * 1024, "skip the middle of the same turn")
+    let before = reader.bytesRead
+    _ = reader.poll(now:now + 1,rescan:true)
+    check(reader.bytesRead == before, "long turn idle reads")
+    let next = try message("turn_started","next",at:4)
+    try append(next + Data(repeating:97,count:600*1024) + Data([10]) + message("item_completed","next",at:6),to:log)
+    check(reader.poll(now:now+7, changed:[log])[0].startedAt == now+4, "a write burst can contain a new start")
+    try (message("task_started","old",at:-5400) + Data(repeating:97,count:600*1024) + Data([10]) + note)
+        .write(to:log, options:.atomic)
+    check(reader.poll(now:now,changed:[log])[0].startedAt == nil, "never borrow a different turn's start")
+}
 try fixture("WorkBuddy database, transcript, configuration and cached reads") { root in
     let normal = AgentSources()
     let dir = normal.directory(.workbuddy,home:root)
