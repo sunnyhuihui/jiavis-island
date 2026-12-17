@@ -10,6 +10,11 @@ struct Shortcut: Codable, Equatable {
     static let standard = Shortcut(code: SoloModifier.option.rawValue, modifiers:0)
     static let fallback = Shortcut(code: 38, modifiers: NSEvent.ModifierFlags.option.rawValue)
 
+    static func option(_ code: UInt16) -> Shortcut {
+        Shortcut(code:code, modifiers:NSEvent.ModifierFlags.option.rawValue)
+    }
+
+    var identifier: UInt32 { UInt32(code) | (carbon << 16) }
     var solo: SoloModifier? { modifiers == 0 ? SoloModifier(keyCode:code) : nil }
 
     var carbon: UInt32 {
@@ -45,9 +50,18 @@ private extension SoloModifier {
 }
 
 final class HotKeys: ObservableObject {
-    private var registered: EventHotKeyRef?
+    private let global = GlobalHotKeys()
     private var carbonKey: Shortcut?
-    private var handler: EventHandlerRef?
+    private var holdTask: DispatchWorkItem?
+    private var boundCodes = Set<UInt16>()
+    private(set) var actions: [UInt16: OptionAction] = [:]
+    @Published private(set) var conflicts: [String] = []
+    @Published var directEnabled: Bool {
+        didSet { settings.set(directEnabled,forKey:"optionDirect"); syncKeys() }
+    }
+    @Published var windowsEnabled: Bool {
+        didSet { settings.set(windowsEnabled,forKey:"optionWindows"); syncKeys() }
+    }
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var detector = ModifierTap()
@@ -60,86 +74,102 @@ final class HotKeys: ObservableObject {
     private var recorder: Any?
     private var local: Any?
     private var flagsMonitor: Any?
-    private var lastPress: TimeInterval = 0
-    var isRegistered: Bool { registered != nil && handler != nil }
-    var fallbackActive: Bool { binding.solo != nil && carbonKey == .fallback }
-    var summary: String { binding.title + (fallbackActive ? " / ⌥J" : "") }
+    var isRegistered: Bool { carbonKey.map(global.contains) ?? false }
+    var fallback: String? { binding.solo == nil ? nil : carbonKey?.title }
+    var summary: String { binding.title + (fallback.map { " / " + $0 } ?? "") }
     var toggle: () -> Void = {}
+    var preview: () -> Void = {}
+    var endPreview: (Bool) -> Void = { _ in }
+    var perform: (OptionAction) -> Void = { _ in }
+    var actionsChanged: ([UInt16: OptionAction]) -> Void = { _ in }
 
     init(settings: UserDefaults = .standard) {
         self.settings = settings
         let saved = settings.data(forKey: "shortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from:$0) }
         // Migrate the old default once. Explicitly recorded shortcuts survive upgrades.
-        if !settings.bool(forKey:"soloShortcutVersion"), saved == .fallback {
-            binding = .standard
-        } else { binding = saved ?? .standard }
+        let migrate = !settings.bool(forKey:"soloShortcutVersion") && saved == .fallback
+        let initial: Shortcut = migrate ? .standard : saved ?? .standard
+        binding = initial
+        let defaultOption = initial.solo == .option
+        directEnabled = settings.object(forKey:"optionDirect") as? Bool ?? defaultOption
+        windowsEnabled = settings.object(forKey:"optionWindows") as? Bool ?? defaultOption
     }
 
-    private func fire() {
-        detector.cancel()
-        let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastPress > 0.15, !recording, NSApp.modalWindow == nil else { return }
-        lastPress = now
-        DispatchQueue.main.async { [weak self] in self?.toggle() }
+    private func trigger(_ shortcut: Shortcut) {
+        cancelGesture()
+        guard !recording, NSApp.modalWindow == nil else { return }
+        if shortcut == carbonKey { toggle() }
+        else if shortcut == .option(shortcut.code), let action = actions[shortcut.code] { perform(action) }
     }
 
-    func start() {
-        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, event, context -> OSStatus in
-            guard let context, let event else { return OSStatus(eventNotHandledErr) }
-            var id = EventHotKeyID()
-            let ok = GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
-                                       nil, MemoryLayout<EventHotKeyID>.size, nil, &id)
-            guard ok == noErr && id.signature == 0x4a495653 else { return OSStatus(eventNotHandledErr) }
-            let owner = Unmanaged<HotKeys>.fromOpaque(context).takeUnretainedValue()
-            owner.fire()
-            return noErr
-        }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
+    func start(bindings: Set<UInt16> = []) {
+        boundCodes = bindings
+        global.perform = { [weak self] in self?.trigger($0) }
+        global.start()
         local = NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.flagsChanged,.leftMouseDown,.rightMouseDown,.scrollWheel]) {
             [weak self] event in
             guard let self, !self.recording else { return event }
             if !self.listening && self.binding.solo != nil {
-                if event.type == .flagsChanged { self.handleFlags(event) } else { self.detector.cancel() }
+                if event.type == .flagsChanged { self.handleFlags(event) } else { self.cancelGesture() }
             }
-            guard event.type == .keyDown, let shortcut = self.carbonKey, NSApp.modalWindow == nil,
-                  shortcut.code == event.keyCode,
-                  event.modifierFlags.intersection([.command,.control,.option,.shift]) == shortcut.flags else { return event }
-            if !event.isARepeat { self.fire() }
+            guard event.type == .keyDown, NSApp.modalWindow == nil else { return event }
+            let flags = event.modifierFlags.intersection([.command,.control,.option,.shift])
+            let key = Shortcut(code:event.keyCode, modifiers:flags.rawValue)
+            guard self.global.contains(key) else { return event }
+            if !event.isARepeat { self.trigger(key) }
             return nil
         }
         register(binding)
     }
 
-    private func carbon(_ value: Shortcut?) -> Bool {
-        if value == carbonKey { return true }
-        var candidate: EventHotKeyRef?
-        if let value {
-            let id = EventHotKeyID(signature:0x4a495653,id:UInt32(value.code) + value.carbon * 256)
-            guard handler != nil, RegisterEventHotKey(UInt32(value.code),value.carbon,id,GetApplicationEventTarget(),
-                                                     0,&candidate) == noErr, candidate != nil else { return false }
+    func updateBindings(_ codes: Set<UInt16>) {
+        boundCodes = codes
+        syncKeys()
+    }
+
+    /// Reconcile only on settings and binding changes, never on individual keystrokes.
+    private func syncKeys() {
+        guard !recording else { return }
+        var map = OptionAction.map(boundCodes, direct:directEnabled, windows:windowsEnabled)
+        var main: Shortcut? = binding.solo == nil ? binding : nil
+        if binding.solo != nil, !listening {
+            main = map[Shortcut.fallback.code] == nil ? .fallback :
+                Shortcut(code:Shortcut.fallback.code,modifiers:NSEvent.ModifierFlags([.control,.option]).rawValue)
         }
-        if let registered { UnregisterEventHotKey(registered) }
-        registered = candidate
-        carbonKey = value
-        return true
+        var keep = Set<UInt32>()
+        var failed = [String]()
+        carbonKey = nil
+        if let main {
+            if global.install(main) {
+                carbonKey = main
+                keep.insert(main.identifier)
+            } else { failed.append(main.title) }
+        }
+        for code in map.keys.sorted() {
+            let shortcut = Shortcut.option(code)
+            if shortcut != main && global.install(shortcut) {
+                keep.insert(shortcut.identifier)
+            } else {
+                failed.append(shortcut.title)
+                map[code] = nil
+            }
+        }
+        global.retain(keep)
+        conflicts = failed
+        if actions != map { actions = map; actionsChanged(map) }
     }
 
     func register(_ value: Shortcut) {
         cancelRecording()
         issue = nil
-        if value.solo == nil && !carbon(value) {
+        if value.solo == nil && !global.install(value) {
             issue = "无法注册 \(value.title)，可能已被系统或其他应用占用。请换一个键。"
             return
         }
         stopModifier()
         binding = value
-        if value.solo != nil {
-            listen()
-            if !carbon(listening ? nil : .fallback) {
-                _ = carbon(nil)
-                issue = "备用快捷键 ⌥J 已被占用，仍可使用菜单栏入口。"
-            }
-        }
+        if value.solo != nil { listen() }
+        syncKeys()
         settings.set(try? JSONEncoder().encode(value),forKey:"shortcut")
         settings.set(true,forKey:"soloShortcutVersion")
     }
@@ -147,7 +177,8 @@ final class HotKeys: ObservableObject {
     func record() {
         if recording { cancelRecording(); return }
         recording = true
-        detector.cancel()
+        cancelGesture()
+        global.retain([])
         recorder = NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.flagsChanged,.leftMouseDown,.rightMouseDown]) {
             [weak self] event in
             guard let self else { return event }
@@ -177,9 +208,11 @@ final class HotKeys: ObservableObject {
 
     func cancelRecording() {
         if let recorder { NSEvent.removeMonitor(recorder); self.recorder = nil }
+        let restore = recording
         recording = false
         recorderDetector.cancel()
-        detector.cancel()
+        cancelGesture()
+        if restore { syncKeys() }
     }
 
     // Aggregate counters catch shortcuts and mouse chords even if AppKit does not
@@ -187,16 +220,47 @@ final class HotKeys: ObservableObject {
     private static func detect(_ event: NSEvent, using recognizer: inout ModifierTap) -> SoloModifier? {
         guard let modifier = SoloModifier(keyCode:event.keyCode) else { recognizer.cancel(); return nil }
         let flags = event.modifierFlags.intersection([.command,.option,.control,.shift,.function])
-        let activity = [CGEventType.keyDown,.keyUp,.leftMouseDown,.rightMouseDown,.otherMouseDown,.scrollWheel]
-            .reduce(UInt32(0)) { $0 &+ CGEventSource.counterForEventType(.combinedSessionState,eventType:$1) }
         return recognizer.handle(code:event.keyCode,down:flags.contains(modifier.flag),
                                  mixed:!flags.subtracting(modifier.flag).isEmpty || NSEvent.pressedMouseButtons != 0,
-                                 time:event.timestamp,activity:activity)
+                                 time:event.timestamp,activity:activityCount())
+    }
+
+    private static func activityCount() -> UInt32 {
+        [CGEventType.keyDown,.keyUp,.leftMouseDown,.rightMouseDown,.otherMouseDown,.scrollWheel]
+            .reduce(UInt32(0)) { $0 &+ CGEventSource.counterForEventType(.combinedSessionState,eventType:$1) }
+    }
+
+    private func cancelGesture() {
+        holdTask?.cancel()
+        holdTask = nil
+        let dismiss = detector.isHolding
+        detector.cancel()
+        // Never spend time taking down a panel inside a listen-only event tap.
+        if dismiss { DispatchQueue.main.async { [weak self] in self?.endPreview(false) } }
     }
 
     private func handleFlags(_ event: NSEvent) {
-        guard !recording, let selected = binding.solo else { detector.cancel(); return }
-        if Self.detect(event, using:&detector) == selected { fire() }
+        guard !recording, let selected = binding.solo, NSApp.modalWindow == nil else { cancelGesture(); return }
+        holdTask?.cancel()
+        holdTask = nil
+        let held = detector.isHolding
+        let released = Self.detect(event, using:&detector)
+        if held { endPreview(released == selected); return }
+        if released == selected {
+            DispatchQueue.main.async { [weak self] in self?.toggle() }
+            return
+        }
+        guard selected == .option, detector.pendingOption else { return }
+        let task = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.holdTask = nil
+            let flags = NSEvent.modifierFlags.intersection([.command,.option,.control,.shift,.function])
+            guard flags == .option, NSEvent.pressedMouseButtons == 0, NSApp.modalWindow == nil,
+                  self.detector.beginHold(time:ProcessInfo.processInfo.systemUptime,activity:Self.activityCount()) else { return }
+            self.preview()
+        }
+        holdTask = task
+        DispatchQueue.main.asyncAfter(deadline:.now() + ModifierTap.holdDelay, execute:task)
     }
 
     func requestAccess() {
@@ -215,7 +279,7 @@ final class HotKeys: ObservableObject {
                 if type == .flagsChanged, let change = NSEvent(cgEvent:event) {
                     owner.handleFlags(change)
                 } else {
-                    owner.detector.cancel()
+                    owner.cancelGesture()
                     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput, let port = owner.tap {
                         CGEvent.tapEnable(tap:port,enable:true)
                     }
@@ -240,7 +304,7 @@ final class HotKeys: ObservableObject {
         if let tap { CFMachPortInvalidate(tap) }
         tap = nil
         source = nil
-        detector.cancel()
+        cancelGesture()
         listening = false
     }
 
@@ -248,7 +312,7 @@ final class HotKeys: ObservableObject {
         cancelRecording()
         stopModifier()
         if let local { NSEvent.removeMonitor(local); self.local = nil }
-        _ = carbon(nil)
-        if let handler { RemoveEventHandler(handler); self.handler = nil }
+        global.stop()
+        carbonKey = nil
     }
 }

@@ -12,6 +12,8 @@ enum Preview {
         let library = Library(root: temp, defaults: Launcher.defaults())
         let launcher = Launcher(library: library)
         launcher.side = 69
+        launcher.optionActions = OptionAction.map(Set(launcher.bindings.keys),direct:true,windows:true)
+        launcher.windowCount = 3
         func keyboard(_ file: String) throws {
             try save(LauncherView(model: launcher).frame(width: 1096, height: 504),
                      to: destination.appendingPathComponent(file + ".png"))

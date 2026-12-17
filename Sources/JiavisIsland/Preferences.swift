@@ -244,12 +244,25 @@ struct PreferencesView: View {
                     }
                 }
                 note(keys.recording ? "按下并松开修饰键，或输入任意键或组合键。Esc 取消。" :
-                     "单独轻按并松开即可唤起。组合键、长按及鼠标操作会取消。点上方当前键可录制其他按键。")
+                     keys.binding.solo == .option
+                     ? "轻按打开或收起。按住 0.18 秒显示键盘，松开后保持打开。"
+                     : "点上方当前键可录制其他按键。单独的修饰键需轻按并松开。")
             }
             if let issue = keys.issue { note(issue, tint:.amber) }
+            group {
+                row("⌥ + 已绑定键直接打开", $keys.directEnabled)
+                note("再次按同一组合键隐藏前台应用，保留窗口。已注册的组合键会优先于其他应用的输入。")
+                Divider()
+                row("⌥ + ` 显示当前应用的所有窗口", $keys.windowsEnabled)
+                note("按住 Option 再按数字 1 左侧的键，无需 Shift。再按一次或按 Esc 返回。")
+            }
+            if !keys.conflicts.isEmpty {
+                note("没有启用的组合键 · " + keys.conflicts.joined(separator:"、") + "。请检查全局启动键或其他应用的快捷键。", tint:.amber)
+                Button("重新注册快捷键") { keys.register(keys.binding) }
+            }
             if keys.binding.solo != nil && !keys.listening {
                 note("系统可能限制全局单键。若没有响应，请允许「输入监控」后重新检测。" +
-                     (keys.fallbackActive ? "也可按 ⌥J 唤起。" : ""), tint:.amber)
+                     (keys.fallback.map { "也可按 " + $0 + " 唤起。" } ?? ""), tint:.amber)
                 HStack {
                     Button("允许输入监控") { keys.requestAccess() }
                     Button("打开系统设置") {
