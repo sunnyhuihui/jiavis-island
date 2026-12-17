@@ -1,0 +1,513 @@
+import Foundation
+import SQLite3
+import IslandCore
+
+var count = 0
+func check(_ condition: @autoclosure () throws -> Bool, _ label: String, line: Int = #line) rethrows {
+    guard try condition() else {
+        fputs("FAIL \(line): \(label)\n", stderr)
+        exit(1)
+    }
+    count += 1
+}
+
+func rejects(_ label: String, _ block: () throws -> Void) {
+    do { try block(); fputs("FAIL accepted \(label)\n", stderr); exit(1) }
+    catch { count += 1 }
+}
+
+func fixture(_ name: String, body: (URL) throws -> Void) throws {
+    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("jiavis-" + UUID().uuidString)
+    try LocalData.ensure(root)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let start = count
+    try body(root)
+    print("✓ \(name) (\(count - start))")
+}
+
+let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+let format = ISO8601DateFormatter()
+func record(_ type: String, _ fields: [String: Any], at t: Double = 0) throws -> Data {
+    var row: [String: Any] = ["type": type, "timestamp": format.string(from: now.addingTimeInterval(t))]
+    row.merge(fields, uniquingKeysWith: { _, second in second })
+    return try JSONSerialization.data(withJSONObject: row) + Data([10])
+}
+func event(_ kind: String, at t: Double = 0) throws -> Data {
+    try record("event_msg", ["payload": ["type": kind]], at: t)
+}
+func append(_ data: Data, to url: URL) throws {
+    let f = try FileHandle(forWritingTo: url)
+    defer { try? f.close() }
+    try f.seekToEnd()
+    try f.write(contentsOf: data)
+}
+try fixture("Context and subscription are independent") { root in
+    let reader = ActivityReader(home: root)
+    let folder = reader.locations[0]
+    try LocalData.ensure(folder)
+    let file = folder.appendingPathComponent("rollout-context.jsonl")
+    func snapshot(_ size: Int, _ used: Int) throws -> Data {
+        try record("event_msg", ["payload": ["type":"token_count","info":[
+            "model_context_window":size, "last_token_usage":["total_tokens":used],
+            "total_token_usage":["total_tokens":4_100_000]]]])
+    }
+    try (event("task_started") + snapshot(200_000, 123_456)).write(to:file)
+    let session = reader.poll(now:now).first!
+    check(session.contextRemaining == 76_544 && session.quota.isEmpty, "count only the last context")
+    let hook = AgentSession(id:session.id, provider:"Codex",project:"App",detail:"Review",state:.waiting,updatedAt:now+1)
+    check(AgentSession.merge([session,hook],now:now+1).first?.contextRemaining == 76_544, "retain context across hooks")
+    try append(event("context_compacted"),to:file)
+    check(reader.poll(now:now,changed:[file]).first?.contextRemaining == nil, "drop stale context after compaction")
+    try append(snapshot(10,12),to:file)
+    check(reader.poll(now:now,changed:[file]).first?.contextRemaining == 0, "no negative balance")
+    try append(snapshot(10,-1),to:file)
+    check(reader.poll(now:now,changed:[file]).first?.contextRemaining == nil, "invalid usage has no estimate")
+}
+try fixture("Codex incremental reader") { root in
+    let reader = ActivityReader(home: root)
+    let folder = reader.locations[0].appendingPathComponent("nested")
+    try LocalData.ensure(folder)
+    let file = folder.appendingPathComponent("rollout-test.jsonl")
+    let meta = try record("session_meta", ["payload": ["cwd": "/Projects/build", "id": "session-1"]])
+    let limits: [String: Any] = ["primary": ["window_minutes": 300, "used_percent": 17.5, "resets_at": now.timeIntervalSince1970 + 45],
+                                 "secondary": ["window_minutes": 10080, "used_percent": 32]]
+    let quota = try record("event_msg", ["payload": ["type":"token_count", "rate_limits": limits]])
+    try (meta + event("task_started") + quota).write(to: file)
+    let first = reader.poll(now: now)
+    check(first.count == 1, "discovery")
+    check(first.first?.id == "codex:session-1" && first.first?.project == "build", "metadata")
+    check(first.first?.state == .working, "started")
+    check(first.first?.quota.map(\.label) == ["5 小时", "7 天"], "quota windows")
+    check(first.first?.quota.first?.usedPercent == 17.5, "quota fraction")
+    check(first.first?.quota.first?.remainingPercent == 82.5, "quota complement")
+    check(Quota(label:"7 天",usedPercent:66).remainingLabel == "34%", "use remaining, not consumed")
+    check(Quota(label:"7 天",usedPercent:99.8).remainingLabel == "<1%", "nonzero balance")
+    check(Quota(label:"7 天",usedPercent:120).remainingLabel == "0%", "cap overflow")
+    check(Quota(label:"7 天",usedPercent:-5).remainingLabel == "100%", "cap underflow")
+    let old = reader.bytesRead
+    _ = reader.poll(now: now, changed: [file])
+    check(old == reader.bytesRead, "no idle reads")
+    let half = try event("exec_approval_request", at: 1)
+    try append(Data(half.prefix(15)), to: file)
+    check(reader.poll(now: now + 1, changed: [file]).first?.state == .working, "incomplete line")
+    let partialBytes = reader.bytesRead
+    _ = reader.poll(now: now + 1, rescan: true)
+    check(partialBytes == reader.bytesRead, "an incomplete line waits for a write, not a timer")
+    try append(Data(half.dropFirst(15)), to: file)
+    check(reader.poll(now: now + 2, changed: [file]).first?.state == .waiting, "partial recovered")
+    try append(Data("broken\n".utf8) + event("task_complete", at: 3), to: file)
+    check(reader.poll(now: now + 4, changed: [file]).first?.state == .completed, "explicit completion only")
+    check(reader.poll(now: now + 46).first?.quota.count == 1, "discard expired quota")
+    try (meta + event("turn_aborted", at: 5)).write(to: file, options: .atomic)
+    check(reader.poll(now: now + 6, changed: [file]).first?.state == .idle, "file replaced")
+    let filler = Data(repeating: 120, count: 4 * 1024 * 1024)
+    try (meta + filler + Data([10]) + event("task_started", at: 8)).write(to: file, options: .atomic)
+    let before = reader.bytesRead
+    check(reader.poll(now: now + 9, changed: [file]).first?.state == .working, "tail recovery")
+    check(reader.bytesRead - before <= 640 * 1024, "bounded read")
+    check(reader.poll(now: now + 920).first?.state == .idle, "stale activity decays")
+    try FileManager.default.removeItem(at: file)
+    check(reader.poll(now: now, changed: [file]).isEmpty, "deleted log")
+}
+try fixture("Claude Code and alerts") { root in
+    let reader = ActivityReader(home: root)
+    try LocalData.ensure(reader.locations[1])
+    let file = reader.locations[1].appendingPathComponent("test.jsonl")
+    try record("user", ["sessionId": "ab", "cwd": "/Projects/example"]).write(to: file)
+    var notices = Notices()
+    let first = reader.poll(now: now)
+    check(first.first?.state == .working, "user turn")
+    check(notices.update(first, now: now).isEmpty, "no startup notices")
+    try append(record("assistant", ["message": ["content": [["type":"tool_use","name":"AskUserQuestion"]]]], at: 2), to: file)
+    let waiting = reader.poll(now: now + 2, changed: [file])
+    check(notices.update(waiting, now: now + 2).first?.state == .waiting, "question")
+    check(notices.update(waiting, now: now + 2).isEmpty, "dedup")
+    try append(record("assistant", ["message": ["stop_reason":"end_turn"]], at: 3), to: file)
+    let complete = reader.poll(now: now + 3, changed: [file])
+    check(notices.update(complete, now: now + 3).first?.state == .completed, "completed")
+    check(AgentSession.merge(complete + waiting, now: now + 4) == complete, "latest event wins")
+    check(AgentSession.merge(first, now: now + 86401).isEmpty, "retention")
+}
+try fixture("Parallel Claude tasks and merged subagent hooks") { root in
+    let reader = ActivityReader(home: root)
+    let parent = reader.locations[1].appendingPathComponent("project")
+    let nested = parent.appendingPathComponent("session/subagents")
+    try LocalData.ensure(nested)
+    let main = parent.appendingPathComponent("session.jsonl")
+    let child = nested.appendingPathComponent("agent-one.jsonl")
+    let other = nested.appendingPathComponent("agent-two.jsonl")
+    try record("user", ["sessionId":"session", "cwd":"/demo"]).write(to: main)
+    try record("assistant", ["sessionId":"session","isSidechain":true,
+                             "message":["stop_reason":"end_turn"]], at: 1).write(to: child)
+    try record("user", ["sessionId":"session","isSidechain":true], at: 2).write(to: other)
+    let logs = reader.poll(now: now + 2)
+    check(logs.count == 3, "subtasks must not overwrite the parent or each other")
+    check(logs.filter { $0.origin == "子任务" }.count == 2, "two distinct subtasks")
+    check(logs.first { $0.id == "claude:session" }?.state == .working, "parent still active")
+    let bridge = Bridge(root: root)
+    let hook: [String:Any] = ["session_id":"session", "agent_id":"agent-two", "cwd":"/demo"]
+    _ = try bridge.process(hook, provider:"claude", event:"SubagentStart", now:now + 3)
+    _ = try bridge.process(hook, provider:"claude", event:"PermissionRequest", now:now + 4)
+    let waiting = AgentSession.merge(logs + bridge.sessions(now:now + 4), now:now + 4)
+    check(waiting.count == 3 && waiting.first?.state == .waiting, "task hook and transcript match")
+    check(waiting.first?.origin == "子任务" && waiting.first?.id == "claude:session:two", "subtask waiting")
+    check(waiting.first?.sessionID == "session", "return parent session id for the clipboard")
+    _ = try bridge.process(hook, provider:"claude", event:"SubagentStop", now:now + 5)
+    let done = AgentSession.merge(logs + bridge.sessions(now:now + 5), now:now + 5)
+    check(done.filter { $0.state == .completed }.count == 2 && done.first?.state == .working, "independent endings")
+    rejects("unidentified child cannot complete parent") {
+        _ = try bridge.process(["session_id":"session"], provider:"claude", event:"SubagentStop")
+    }
+    try FileManager.default.removeItem(at: other)
+    check(reader.poll(now:now + 6, rescan:true).count == 2, "full rescan repairs missed deletion")
+}
+try fixture("Hook adapters and explicit Read rules") { root in
+    let bridge = Bridge(root: root)
+    let doc = root.appendingPathComponent("sample.md")
+    try Data("example".utf8).write(to: doc)
+    var row: [String: Any] = ["cwd":root.path, "session_id":"../../escape", "hook_event_name":"PermissionRequest",
+                              "tool_name":"Read", "tool_input":["file_path":doc.path], "prompt":"never persist"]
+    try check(!bridge.process(row, provider:"claude", now: now), "disabled default")
+    var policy = ApprovalPolicy()
+    policy.rules = [try ReadRule(project: root, file: doc)]
+    policy.enabled = true
+    try LocalData.save(policy, at: bridge.policy)
+    try check(bridge.process(row, provider:"claude", now: now), "exact project, file and digest")
+    try check(!bridge.process(row, provider:"gemini", now: now), "other provider")
+    row["tool_name"] = "Bash"
+    try check(!bridge.process(row, provider:"claude", now: now), "never approve shell")
+    row["tool_name"] = "Read"
+    row["cwd"] = "/"
+    try check(!bridge.process(row, provider:"claude", now: now), "project mismatch")
+    row["cwd"] = root.path
+    try Data("changed".utf8).write(to: doc)
+    try check(!bridge.process(row, provider:"claude", now: now), "content changed")
+    let link = root.appendingPathComponent("link.md")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: doc)
+    rejects("symlink") { _ = try ReadRule(project: root, file: link) }
+    _ = try bridge.process(["conversation_id":"cursor-1"], provider:"cursor", event:"beforeSubmitPrompt", now:now)
+    _ = try bridge.process(["session_id":"gemini-1"], provider:"gemini", event:"AfterAgent", now:now)
+    let result = bridge.sessions(now: now)
+    check(result.count == 4, "provider scopes")
+    check(result.first(where: { $0.provider == "Cursor" })?.state == .working, "Cursor start")
+    check(result.first(where: { $0.provider == "Gemini CLI" && $0.id.hasSuffix("-1") })?.state == .completed, "Gemini stop")
+    for f in try FileManager.default.contentsOfDirectory(at: bridge.events, includingPropertiesForKeys: nil) {
+        try check(!String(contentsOf: f).contains("never persist"), "private content")
+    }
+    rejects("unknown event") { _ = try bridge.process(row, provider: "custom", event: "other") }
+}
+try fixture("Key bindings and shelf") { root in
+    let library = Library(root: root)
+    let file = root.appendingPathComponent("work notes.txt")
+    try Data("safe".utf8).write(to: file)
+    let doc = try LinkTarget(file: file)
+    let site = try LinkTarget(website: "example.com/path?q=1", title: "Example")
+    check(site.location.scheme == "https", "upgrades bare host")
+    for text in ["", "file:///etc/passwd", "javascript:alert(1)", "https://a:b@c", "data:text/html,hello", "https://a b.com"] {
+        rejects(text) { _ = try LinkTarget(website: text) }
+    }
+    check(Keyboard.keys.count == 47 && Keyboard.keys[0] == "A" && Keyboard.keys[38] == "J", "physical rows")
+    try library.bind(0, target: site)
+    try library.bind(38, target: doc)
+    try library.bind(0, target: doc, swapFrom: 38)
+    let reload = Library(root: root)
+    check(reload.bindings[0] == doc && reload.bindings[38] == site, "atomic swap")
+    try reload.bind(38, target: nil)
+    check(Library(root: root).bindings[38] == nil, "unbind")
+    try library.add([doc, doc, site])
+    check(library.shelf.count == 2, "dedup")
+    var items = library.shelf
+    items[1].pinned = true
+    try library.update(items)
+    check(Library(root: root).shelf.first?.target == site, "pin order")
+    try library.update([])
+    try check(String(contentsOf: file) == "safe", "remove reference only")
+    try FileManager.default.removeItem(at: file)
+    check(doc.resolve() == nil, "missing target")
+    try Data("broken".utf8).write(to: root.appendingPathComponent("Bindings.json"))
+    rejects("corrupt file overwrite") { try Library(root: root).bind(0, target: site) }
+}
+try fixture("Non-destructive agent configuration") { root in
+    let helper = root.appendingPathComponent("我的工具's app/jiavis")
+    let installer = HookInstaller(home: root, executable: helper)
+    for client in HookInstaller.Client.allCases {
+        let file = root.appendingPathComponent(client.file)
+        let original = Data(#"{"unrelated":42,"hooks":{"Stop":[{"hooks":[{"command":"other","type":"command"}]}]}}"#.utf8)
+        try LocalData.ensure(file.deletingLastPathComponent())
+        try original.write(to: file)
+        let backup = try installer.set(client, enabled:true)
+        try check(backup != nil && Data(contentsOf: backup!) == original, "byte exact original backup")
+        check(installer.installed(client), "detection")
+        try check(installer.set(client, enabled:true) == nil, "repeated installation is a no-op")
+        let new = try String(contentsOf: file)
+        check(new.contains("other") && new.contains("unrelated"), "preserve third party")
+        try installer.set(client, enabled:false)
+        let removed = try String(contentsOf: file)
+        check(!installer.installed(client) && !removed.contains("jiavis-island:v1"), "only remove managed entries")
+        check(removed.contains("other") && removed.contains("42"), "preserve prior hooks")
+        let broken = Data("this is not JSON".utf8)
+        try broken.write(to: file)
+        rejects("invalid client JSON") { try installer.set(client, enabled:true) }
+        try check(Data(contentsOf:file) == broken, "broken config untouched")
+        try FileManager.default.removeItem(at:file)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: root.appendingPathComponent("new"))
+        rejects("symlinked config") { try installer.set(client, enabled:true) }
+    }
+}
+if let binary = ProcessInfo.processInfo.environment["JIAVIS_CHECK_HELPER"] {
+    try fixture("Hook commands through the packaged CLI") { root in
+        let helper = root.appendingPathComponent("Helper's 测试/jiavis")
+        try LocalData.ensure(helper.deletingLastPathComponent())
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: binary), to: helper)
+        let installer = HookInstaller(home:root, executable:helper)
+        let bridge = Bridge(root: root)
+        func dispatch(_ client: HookInstaller.Client, _ event: String, _ row: [String: Any]) throws -> String {
+            let cfg = try Data(contentsOf: root.appendingPathComponent(client.file))
+            let config = try JSONSerialization.jsonObject(with: cfg) as! [String:Any]
+            let hooks = config["hooks"] as! [String:[[String:Any]]]
+            let entry = hooks[event]!.last!
+            let command = (entry["command"] as? String) ?? (entry["hooks"] as! [[String:Any]])[0]["command"] as! String
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", command]
+            process.environment = ["JIAVIS_TEST_ROOT": root.path]
+            let stdin = Pipe(), stdout = Pipe()
+            process.standardInput = stdin
+            process.standardOutput = stdout
+            try process.run()
+            stdin.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: row))
+            try stdin.fileHandleForWriting.close()
+            process.waitUntilExit()
+            check(process.terminationStatus == 0, "hook command exits cleanly")
+            return String(decoding: stdout.fileHandleForReading.readDataToEndOfFile(), as:UTF8.self)
+        }
+        for client in HookInstaller.Client.allCases { try installer.set(client, enabled:true) }
+        let document = root.appendingPathComponent("read.md")
+        try Data("allow this revision only".utf8).write(to: document)
+        var input: [String:Any] = ["session_id":"fixture", "cwd":root.path, "tool_input":["file_path":document.path],
+                                   "tool_name":"Read", "hook_event_name":"PermissionRequest", "prompt":"private fixture"]
+        try check(try dispatch(.claude, "PermissionRequest", input) == "{}\n", "no implicit permission")
+        var allow = ApprovalPolicy()
+        allow.enabled = true
+        allow.rules = [try ReadRule(project:root, file:document)]
+        try LocalData.save(allow, at:bridge.policy)
+        try check(try dispatch(.claude, "PermissionRequest", input).contains("\"behavior\":\"allow\""), "exact allow shape")
+        try check(try dispatch(.codex, "PermissionRequest", input) == "{}\n", "Codex never grants permissions")
+        input["tool_name"] = "Bash"
+        try check(try dispatch(.claude, "PermissionRequest", input) == "{}\n", "never approve commands")
+        try check(try dispatch(.codebuddy,"Stop",input) == "{}\n", "CodeBuddy stop")
+        try check(try dispatch(.gemini,"BeforeAgent",input) == "{}\n", "Gemini start")
+        try check(try dispatch(.cursor,"beforeSubmitPrompt",["conversation_id":"cursor-id"]).contains("\"continue\":true"), "Cursor prompt")
+        check(bridge.sessions().count == 5, "one isolated event per client")
+        check(bridge.sessions().filter { $0.state == .waiting }.count == 2, "pending requests")
+        check(bridge.sessions().first { $0.provider == "CodeBuddy" }?.state == .completed, "client completion")
+        let copilot = ["sessionId":"cop", "cwd":root.path]
+        try check(try dispatch(.copilot,"userPromptSubmitted",copilot) == "{}\n","Copilot began")
+        check(bridge.sessions().first { $0.id == "copilot:cop" }?.state == .working, "Copilot status")
+        try check(try dispatch(.copilot,"agentStop",copilot) == "{}\n","Copilot ended")
+        check(bridge.sessions().first { $0.id == "copilot:cop" }?.state == .completed, "Copilot completion")
+        let request: [String:Any] = ["session_id":"fixture", "notification_type":"ToolPermission"]
+        try check(try dispatch(.gemini,"Notification",request) == "{}\n", "Gemini only observes permissions")
+        check(bridge.sessions().first { $0.provider == "Gemini CLI" }?.state == .waiting, "Gemini permission pending")
+        try check(try dispatch(.gemini,"AfterTool",input) == "{}\n", "Gemini after tool")
+        check(bridge.sessions().first { $0.provider == "Gemini CLI" }?.state == .working, "Gemini resumed")
+        let child: [String:Any] = ["session_id":"fixture","agent_id":"abc"]
+        try check(try dispatch(.claude, "SubagentStart", child) == "{}\n", "Claude subagent started")
+        try check(try dispatch(.claude, "SubagentStop", child) == "{}\n", "Claude subagent stopped")
+        check(bridge.sessions().first { $0.id == "claude:fixture:abc" }?.state == .completed, "subagent completed")
+        check(bridge.sessions().first { $0.id == "claude:fixture" }?.state == .waiting, "main request retained")
+    }
+}
+try fixture("Title lookup, paired sources and deduplicated alerts") { root in
+    let reader = ActivityReader(home: root, includeTitles: true)
+    try LocalData.ensure(reader.locations[0])
+    let file = reader.locations[0].appendingPathComponent("rollout-01.jsonl")
+    let index = root.appendingPathComponent(".codex/session_index.jsonl")
+    try Data(#"{"id":"01","thread_name":"会话  标题"}"#.utf8).write(to: index)
+    let metadata = try record("session_meta", ["payload": ["id":"01","cwd":"/demo"]])
+    try (metadata + event("task_started")).write(to: file)
+    var item = reader.poll(now: now)[0]
+    check(item.title == "会话 标题", "name index")
+    check(ActivityReader(home: root).poll(now: now)[0].title == nil, "title lookup off by default for CLI")
+    item.quota = [Quota(label:"5 小时", usedPercent:48, sampledAt: now)]
+    let hook = AgentSession(id:item.id, provider:"Codex", project:"demo", detail:"等待确认", state:.waiting, updatedAt:now + 1)
+    let merged = AgentSession.merge([item, hook], now:now + 1)
+    check(merged == AgentSession.merge([hook, item], now: now + 1), "merge order")
+    check(merged.count == 1 && merged.first?.state == .waiting, "no duplicated session")
+    check(merged.first?.quota == item.quota && merged.first?.title == item.title, "preserve metadata")
+    var notices = Notices()
+    check(notices.update([item], now:now).isEmpty, "cold start")
+    check(notices.update(merged, now:now + 1).count == 1, "first notice")
+    var duplicate = hook
+    duplicate.updatedAt = now + 2
+    check(notices.update([duplicate], now:now + 2).isEmpty, "second reporting source suppressed")
+    item.updatedAt = now + 3
+    _ = notices.update([item], now:now + 3)
+    duplicate.updatedAt = now + 4
+    check(notices.update([duplicate], now:now + 4).count == 1, "new action after work resumes")
+}
+try fixture("Turn clocks survive tools, restart and idle polling") { root in
+    let reader = ActivityReader(home:root)
+    try LocalData.ensure(reader.locations[0])
+    let log = reader.locations[0].appendingPathComponent("rollout-clock.jsonl")
+    let start = try record("event_msg", ["payload":["type":"task_started","started_at":now.timeIntervalSince1970-68]], at:-68)
+    let command = try record("response_item", ["payload":["type":"function_call","name":"read"]], at:-2)
+    let bulk = Data(repeating:97,count:960*1024) + Data([10])
+    try (start + bulk + command).write(to:log)
+    let running = reader.poll(now:now)[0]
+    check(running.startedAt == now-68, "recover start outside the tail")
+    check(running.clockText(at:now) == "已用 01:08", "elapsed time")
+    check(running.clockText(at:now+12) == "已用 01:20", "ticks without I/O")
+    let bytes = reader.bytesRead
+    _ = reader.poll(now:now+12, rescan:true)
+    check(bytes == reader.bytesRead, "no repeated scans of unchanged turns")
+    try append(event("exec_approval_request", at:15), to:log)
+    let wait = reader.poll(now:now+16, changed:[log])[0]
+    check(wait.clockText(at:now+20) == "等待 00:05" && wait.startedAt == now-68, "pause shows waiting time")
+    try append(record("event_msg", ["payload":["type":"task_complete","duration_ms":92123]], at:25), to:log)
+    let finished = reader.poll(now:now+26, changed:[log])[0]
+    check(finished.clockText(at:now+300) == "用时 01:32", "completion uses authoritative duration and freezes")
+    try append(event("task_started", at:30), to:log)
+    try append(event("user_message", at:31), to:log)
+    let next = reader.poll(now:now+32, changed:[log])[0]
+    check(next.clockText(at:now+32) == "已用 00:02", "fresh turn and no duplicate reset")
+    check(next.clockText(at:now+3631) == "已用 1:00:01", "long clock")
+    try command.write(to:log, options:.atomic)
+    let missing = reader.poll(now:now, changed:[log])[0]
+    check(missing.startedAt == nil && missing.clockText(at:now) == "至少 00:02", "unknown start labelled")
+    let bridge = Bridge(root: root)
+    for (kind,t) in [("BeforeAgent",0),("BeforeTool",3),("AfterTool",8),("AfterAgent",14)] {
+        _ = try bridge.process(["session_id":"a"],provider:"gemini",event:kind,now:now+Double(t))
+    }
+    check(bridge.sessions(now:now+50).first?.clockText(at:now+500) == "用时 00:14", "independent hook processes share clock")
+    let claude = reader.locations[1].appendingPathComponent("turn.jsonl")
+    try LocalData.ensure(claude.deletingLastPathComponent())
+    try (record("user", ["sessionId":"a"], at:-49) +
+         record("user", ["message":["content":[["type":"tool_result"]]]], at:-15) +
+         record("assistant", ["message":["stop_reason":"end_turn"]])).write(to:claude)
+    let result = reader.poll(now:now,changed:[claude]).first { $0.id == "claude:a" }
+    check(result?.clockText(at:now+5) == "用时 00:49", "tool results do not restart Claude clock")
+}
+try fixture("Long-running Codex turn with a distant start") { root in
+    let reader = ActivityReader(home:root)
+    let folder = reader.locations[0]
+    try LocalData.ensure(folder)
+    let log = folder.appendingPathComponent("rollout-long.jsonl")
+    func message(_ kind: String, _ id: String, at offset: Double) throws -> Data {
+        try record("event_msg", ["payload":["type":kind,"turn_id":id,
+                   "item":["type":"Reasoning"]]],at:offset)
+    }
+    let start = try message("task_started","active",at:-5400)
+    let note = try message("item_completed","active",at:-1)
+    let block = Data(repeating:97,count:8192) + Data([10]) + note
+    var data = try message("task_started","old",at:-9000) + start
+    for _ in 0..<2304 { data.append(block) }
+    try data.write(to:log)
+    let active = reader.poll(now:now)[0]
+    check(active.clockText(at:now) == "已用 1:30:00", "recover the active start beyond 16 MiB")
+    check(reader.bytesRead < 4 * 1024 * 1024, "skip the middle of the same turn")
+    let before = reader.bytesRead
+    _ = reader.poll(now:now + 1,rescan:true)
+    check(reader.bytesRead == before, "long turn idle reads")
+    let next = try message("turn_started","next",at:4)
+    try append(next + Data(repeating:97,count:600*1024) + Data([10]) + message("item_completed","next",at:6),to:log)
+    check(reader.poll(now:now+7, changed:[log])[0].startedAt == now+4, "a write burst can contain a new start")
+    try (message("task_started","old",at:-5400) + Data(repeating:97,count:600*1024) + Data([10]) + note)
+        .write(to:log, options:.atomic)
+    check(reader.poll(now:now,changed:[log])[0].startedAt == nil, "never borrow a different turn's start")
+}
+try fixture("WorkBuddy database, transcript, configuration and cached reads") { root in
+    let normal = AgentSources()
+    let dir = normal.directory(.workbuddy,home:root)
+    try LocalData.ensure(dir)
+    let dbURL = dir.deletingLastPathComponent().appendingPathComponent("workbuddy.db")
+    var db: OpaquePointer?
+    check(sqlite3_open(dbURL.path,&db) == SQLITE_OK, "create isolated database")
+    let ms = Int(now.timeIntervalSince1970 * 1000)
+    let ddl = """
+        CREATE TABLE sessions (id TEXT, title TEXT, custom_title TEXT, cwd TEXT, status TEXT,
+            updated_at INTEGER, last_activity_at INTEGER, deleted_at INTEGER);
+        INSERT INTO sessions VALUES ('alpha','short','Chosen title','/Project','completed',\(ms),\(ms-80000),NULL);
+        INSERT INTO sessions VALUES ('beta','removed',NULL,'/Project','active',\(ms),\(ms),\(ms));
+        INSERT INTO sessions VALUES ('other','other',NULL,'/Folder','error',\(ms),NULL,NULL);
+        INSERT INTO sessions VALUES ('idle','old',NULL,'/Folder','active',\(ms-1000000),NULL,NULL);
+        """
+    check(sqlite3_exec(db, ddl, nil,nil,nil) == SQLITE_OK, "db fixture schema")
+    sqlite3_close(db)
+    func wb(_ kind:String,_ key:String,_ value:String,_ time:Int) throws -> Data {
+        try JSONSerialization.data(withJSONObject:["timestamp":ms+time, "type":kind, key:value, "cwd":"/Project"]) + Data([10])
+    }
+    let request = try wb("message","role","user",-30000)
+    let file = dir.appendingPathComponent("alpha.jsonl")
+    try (request + wb("reasoning","status","ok",-22000) + wb("message","role","assistant",-3000)).write(to:file)
+    try request.write(to:dir.appendingPathComponent("beta.jsonl"))
+    let reader = ActivityReader(home:root,includeTitles:true)
+    let original = try Data(contentsOf:dbURL)
+    let first = reader.poll(now:now)
+    check(first.count == 3 && first.allSatisfy { $0.provider == "WorkBuddy" }, "dedup and deletion")
+    check(first.first { $0.id == "workbuddy:idle" }?.state == .idle, "decay stale active rows")
+    check(first.first { $0.id == "workbuddy:other" }?.state == .failed, "DB error state")
+    let item = first.first { $0.id == "workbuddy:alpha" }
+    check(item?.title == "Chosen title" && item?.state == .completed, "custom title and authoritative completion")
+    check(item?.clockText(at:now) == "用时 00:27", "use reply, not metadata sync as end time")
+    let bytes = reader.bytesRead
+    _ = reader.poll(now:now+2,rescan:true)
+    check(reader.workBuddyQueries == 1 && reader.bytesRead == bytes, "unchanged WorkBuddy db and transcripts do not reload")
+    try check(Data(contentsOf:dbURL) == original, "database stays byte-identical")
+    check(ActivityReader(home:root).poll(now:now).allSatisfy { $0.title == nil }, "default CLI omits titles")
+    try append(wb("message","role","user",3000) + wb("function_call","name","AskUserQuestion",4000),to:file)
+    check(reader.poll(now:now+5,changed:[file]).first?.state == .waiting, "question beats older metadata")
+    try append(wb("function_call_result","status","completed",7000),to:file)
+    check(reader.poll(now:now+8,changed:[file]).first?.state == .working, "tool result is not completion")
+    try append(wb("acp-terminal-state","stopReason","end_turn",9000),to:file)
+    check(reader.poll(now:now+9,changed:[file]).first?.clockText(at:now+12) == "用时 00:06", "explicit completion")
+    try FileManager.default.removeItem(at: dbURL)
+    check(reader.poll(now:now+10).contains { $0.id == "workbuddy:alpha" }, "log-only fallback")
+    var settings = AgentSources()
+    settings.disabled.insert(.workbuddy)
+    try settings.save(root:root)
+    let muted = ActivityReader(home:root, sources:.load(root:root))
+    check(muted.poll(now:now).isEmpty && muted.workBuddyQueries == 0, "disabled source stays unread")
+    settings.disabled = [.codex,.claude]
+    settings.select(.workbuddy,folder:dir.deletingLastPathComponent())
+    let custom = ActivityReader(home:root.appendingPathComponent("elsewhere"),sources:settings)
+    check(custom.locations == [dir] && custom.poll(now:now).count == 2, "configured provider home")
+    settings.select(.workbuddy,folder:nil)
+    check(settings.directory(.workbuddy,home:root) == dir, "restore defaults")
+}
+try fixture("OpenCode installation and local changes") { root in
+    let resources = URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("integrations/opencode")
+    let installer = OpenCodeInstaller(home: root, resources:resources, executable:URL(fileURLWithPath:"/usr/bin/true"))
+    for version in OpenCodeInstaller.Version.allCases {
+        try installer.install(version)
+        check(installer.installed == version, "detect installed version")
+        let source = try String(contentsOf:installer.destination)
+        check(source.contains("function reporter") && !source.contains("./adapter.mjs"), "single-file plugin")
+        rejects("no in-place override") { try installer.install(version) }
+        try installer.remove()
+        check(!FileManager.default.fileExists(atPath:installer.destination.path), "remove managed plugin")
+    }
+    try installer.install(.v2)
+    try append(Data("// user edits".utf8), to:installer.destination)
+    rejects("preserve local edits") { try installer.remove() }
+}
+var tap = ModifierTap()
+for (code,modifier) in [(58, SoloModifier.option),(61,.option),(59,.control),(62,.control),
+                        (55,.command),(54,.command),(56,.shift),(60,.shift),(63,.fn)] {
+    let key = UInt16(code)
+    check(tap.handle(code:key,down:true,mixed:false,time:0) == nil, "press alone never triggers")
+    check(tap.handle(code:key,down:false,mixed:false,time:0.12) == modifier, "solo modifier \(code)")
+    _ = tap.handle(code:key,down:true,mixed:false,time:1)
+    check(tap.handle(code:key,down:false,mixed:false,time:1.56) == nil, "ignore hold")
+    _ = tap.handle(code:key,down:true,mixed:false,time:2)
+    check(tap.handle(code:key,down:false,mixed:false,time:2.1,activity:1) == nil, "ignore input during modifier")
+    _ = tap.handle(code:key,down:true,mixed:false,time:3)
+    tap.cancel()
+    check(tap.handle(code:key,down:false,mixed:false,time:3.1) == nil, "ignore gesture cancellation")
+}
+_ = tap.handle(code:58,down:true,mixed:false,time:4)
+_ = tap.handle(code:56,down:true,mixed:true,time:4.1)
+check(tap.handle(code:58,down:false,mixed:false,time:4.2) == nil, "mixed modifier ignored")
+_ = tap.handle(code:58,down:true,mixed:false,time:5)
+check(tap.handle(code:61,down:false,mixed:false,time:5.1) == nil, "left/right mismatch")
+print("✓ Single modifier taps, chords and cancellation\nPASS · \(count) checks")

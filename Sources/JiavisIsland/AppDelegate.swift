@@ -1,0 +1,135 @@
+import AppKit
+import UserNotifications
+import IslandCore
+
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSMenuDelegate {
+    private let model: IslandModel
+    private let keys: HotKeys
+    private let launcher: Launcher
+    private let home: URL
+    private var panel: IslandPanel!
+    private var preferences: Preferences!
+    private var activity: ActivityMonitor!
+    private var status: NSStatusItem!
+    private let menu = NSMenu()
+
+    override init() {
+        let library = Library(root: LocalData.root, defaults: Launcher.defaults())
+        model = IslandModel(library: library)
+        home = FileManager.default.homeDirectoryForCurrentUser
+        keys = HotKeys()
+        launcher = Launcher(library: library)
+        super.init()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        if let id = Bundle.main.bundleIdentifier, NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            .contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
+            NSApp.terminate(nil)
+            return
+        }
+        setupEditMenu()
+        status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        status.button?.image = NSImage(systemSymbolName: "rectangle.topthird.inset.filled", accessibilityDescription: "jiavis-island")
+            ?? NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: "jiavis-island")
+        status.button?.toolTip = "jiavis-island"
+        status.button?.setAccessibilityLabel("jiavis-island")
+        menu.delegate = self
+        status.menu = menu
+        panel = IslandPanel(model)
+        preferences = Preferences(model: model, hotkeys: keys, home: home)
+        keys.toggle = { [weak self] in self?.toggleLauncher() }
+        keys.start()
+        model.openLauncher = { [weak self] in self?.toggleLauncher() }
+        model.openSettings = { [weak self] in self?.settings() }
+        model.openIntegrations = { [weak self] in
+            self?.panel.collapse()
+            self?.preferences.show(agents: true)
+        }
+        model.refresh = { [weak self] in self?.activity.rescan() }
+        launcher.onSettings = { [weak self] in self?.settings() }
+        if Bundle.main.bundleIdentifier != nil { UNUserNotificationCenter.current().delegate = self }
+        activity = ActivityMonitor(home: home, root: model.library.root) { [weak self] values, notices in
+            guard let self else { return }
+            self.model.update(values, notices: notices)
+            self.status.button?.toolTip = "jiavis-island · \(self.model.working) 进行中 · \(self.model.waiting) 待确认"
+        }
+        preferences.sourcesChanged = { [weak self] sources in self?.activity.configure(sources) }
+        activity.start()
+        launcher.indexApplications()
+        if model.library.hasLoadError { showError(ShortcutError.corruptData) }
+        if keys.issue != nil { settings() } else { model.introduce(keys.summary) }
+    }
+
+    private func setupEditMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        main.addItem(appItem)
+        let appMenu = NSMenu()
+        appMenu.addItem(ActionItem("设置…", key: ",") { [weak self] in self?.settings() })
+        appMenu.addItem(ActionItem("退出 jiavis-island", key: "q") { NSApp.terminate(nil) })
+        appItem.submenu = appMenu
+        let edit = NSMenu(title: "编辑")
+        for (label, action, key) in [("撤销", "undo:", "z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"),
+                                     ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")] {
+            edit.addItem(withTitle: label, action: NSSelectorFromString(action), keyEquivalent: key)
+        }
+        let entry = NSMenuItem()
+        entry.submenu = edit
+        main.addItem(entry)
+        NSApp.mainMenu = main
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        menu.addItem(withTitle: "jiavis-island   ·   \(model.working) 进行中", action: nil, keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(ActionItem("快速启动    " + keys.summary, symbol: "keyboard") { [weak self] in self?.toggleLauncher() })
+        menu.addItem(ActionItem("Agent 会话", symbol: "waveform") { [weak self] in self?.panel.expand(.activity, locked: true) })
+        menu.addItem(ActionItem("暂存区    \(model.shelf.count)", symbol: "tray") { [weak self] in self?.panel.expand(.shelf, locked: true) })
+        menu.addItem(ActionItem("添加文件…", symbol: "plus") { [weak self] in self?.model.chooseFiles() })
+        if model.expanded {
+            menu.addItem(ActionItem("收起刘海", symbol: "chevron.up") { [weak self] in self?.panel.collapse() })
+        }
+        menu.addItem(.separator())
+        menu.addItem(ActionItem("设置…", symbol: "gearshape", key: ",") { [weak self] in self?.settings() })
+        menu.addItem(ActionItem("退出 jiavis-island", symbol: "power", key: "q") { NSApp.terminate(nil) })
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !launcher.isVisible { toggleLauncher() }
+        return true
+    }
+
+    private func toggleLauncher() {
+        panel.collapse()
+        launcher.show()
+    }
+
+    private func settings() {
+        panel.collapse()
+        launcher.hide()
+        preferences.show()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        activity?.stop()
+        keys.stop()
+        launcher.hide()
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler handler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        handler([.banner, .list])
+    }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler handler: @escaping () -> Void) {
+        let id = response.notification.request.content.userInfo["session"] as? String
+        DispatchQueue.main.async {
+            if let item = self.model.sessions.first(where: { $0.id == id }) { self.model.jump(item) }
+            else { self.panel.expand(.activity, locked: true) }
+            handler()
+        }
+    }
+}

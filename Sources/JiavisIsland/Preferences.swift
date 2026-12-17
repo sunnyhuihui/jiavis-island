@@ -1,0 +1,361 @@
+import AppKit
+import SwiftUI
+import ServiceManagement
+import UniformTypeIdentifiers
+import UserNotifications
+import IslandCore
+
+private enum Page: String, CaseIterable {
+    case general = "工作台", launch = "快速启动", agents = "接入 Agent", rules = "自动确认", about = "关于"
+    var icon: String {
+        switch self {
+        case .general: return "menubar.rectangle"
+        case .launch: return "keyboard"
+        case .agents: return "terminal"
+        case .rules: return "checkmark.shield"
+        case .about: return "info.circle"
+        }
+    }
+}
+
+final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
+    let home: URL
+    let installer: HookInstaller
+    let openCode: OpenCodeInstaller
+    @Published var sources: AgentSources
+    @Published var openCodeVersion: OpenCodeInstaller.Version?
+    var sourcesChanged: (AgentSources) -> Void = { _ in }
+    let bridge: Bridge
+    let model: IslandModel
+    let hotkeys: HotKeys
+    private var window: NSWindow?
+    @Published fileprivate var page = Page.general
+    @Published var policy: ApprovalPolicy
+    @Published var login = SMAppService.mainApp.status == .enabled
+    @Published var installed: Set<HookInstaller.Client> = []
+    @Published var feedback = ""
+    var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "开发版" }
+
+    init(model: IslandModel, hotkeys: HotKeys, home: URL) {
+        self.home = home
+        self.sources = .load(root:model.library.root)
+        self.model = model
+        self.hotkeys = hotkeys
+        installer = HookInstaller(home: home, executable: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/jiavis"))
+        openCode = OpenCodeInstaller(home:home,
+            resources:Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/integrations/opencode"),
+            executable:installer.executable)
+        bridge = Bridge(root: model.library.root)
+        policy = (try? LocalData.read(ApprovalPolicy.self, at: bridge.policy)) ?? ApprovalPolicy()
+        super.init()
+    }
+
+    func show(agents: Bool = false) {
+        if agents { page = .agents }
+        installed = Set(HookInstaller.Client.allCases.filter { installer.installed($0) })
+        openCodeVersion = openCode.installed
+        if window == nil {
+            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 692, height: 498),
+                               styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                               backing: .buffered, defer: false)
+            win.title = "jiavis-island 设置"
+            win.titleVisibility = .hidden
+            win.titlebarAppearsTransparent = true
+            win.isReleasedWhenClosed = false
+            win.isMovableByWindowBackground = true
+            win.appearance = NSAppearance(named: .darkAqua)
+            win.contentView = NSHostingView(rootView: PreferencesView(prefs: self, model: model, keys: hotkeys))
+            win.center()
+            win.delegate = self
+            window = win
+        }
+        activate()
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowDidResignKey(_ notification: Notification) { hotkeys.cancelRecording() }
+
+    func login(_ enabled: Bool) {
+        do {
+            if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            login = SMAppService.mainApp.status == .enabled
+            if enabled && !login { SMAppService.openSystemSettingsLoginItems() }
+        } catch { showError(error) }
+    }
+
+    func alerts(_ enabled: Bool) {
+        if !enabled { model.systemAlerts = false; return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            DispatchQueue.main.async {
+                self.model.systemAlerts = granted
+                if !granted { self.feedback = "未授权系统通知。你仍然可以使用刘海提示。" }
+            }
+        }
+    }
+
+    func toggle(_ client: HookInstaller.Client) {
+        let adding = !installed.contains(client)
+        let dialog = NSAlert()
+        dialog.messageText = adding ? "接入 \(client.title)？" : "移除 \(client.title) 的接入？"
+        dialog.informativeText = "将更新 ~/\(client.file)。已有配置会先在同目录备份，其他工具的 Hook 保留。\n\n"
+            + (adding ? "客户端将调用应用内的 jiavis 命令上报状态。移动应用后需重新接入。" : "移除后新会话将停止通过此 Hook 上报。")
+        dialog.addButton(withTitle: adding ? "接入" : "移除")
+        dialog.addButton(withTitle: "取消")
+        guard dialog.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            guard !adding || FileManager.default.isExecutableFile(atPath: installer.executable.path)
+            else { throw CocoaError(.fileNoSuchFile) }
+            let backup = try installer.set(client, enabled: adding)
+            installed = Set(HookInstaller.Client.allCases.filter { installer.installed($0) })
+            feedback = client == .codex && adding ? "请在 Codex 的 /hooks 中审阅并信任本次接入。" : "已更新，重启客户端后生效。"
+            if backup != nil { feedback += "原配置已备份为 .bak。" }
+        } catch { showError(error) }
+    }
+
+    func setPolicy(_ value: ApprovalPolicy) {
+        do { try LocalData.save(value, at: bridge.policy); policy = value }
+        catch { showError(error) }
+    }
+
+    func addRule() {
+        let panel = NSOpenPanel()
+        panel.title = "选择允许 Claude Code 读取的文档"
+        panel.message = "只允许此文件，项目目录默认为它所在的文件夹。"
+        panel.allowedContentTypes = ["md", "txt", "rst"].compactMap { UTType(filenameExtension: $0) }
+        panel.prompt = "下一步"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let project = NSOpenPanel()
+        project.canChooseFiles = false
+        project.canChooseDirectories = true
+        project.directoryURL = url.deletingLastPathComponent()
+        project.message = "选择 Claude Code 的工作目录，必须包含 \(url.lastPathComponent)"
+        project.prompt = "加入允许列表"
+        guard project.runModal() == .OK, let folder = project.url else { return }
+        do {
+            let rule = try ReadRule(project: folder, file: url)
+            var next = policy
+            next.rules.removeAll { $0.id == rule.id }
+            next.rules.append(rule)
+            setPolicy(next)
+        } catch { showError(error) }
+    }
+}
+
+struct PreferencesView: View {
+    @ObservedObject var prefs: Preferences
+    @ObservedObject var model: IslandModel
+    @ObservedObject var keys: HotKeys
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Mark(size: 24)
+                    Text("jiavis-island").font(.system(size: 16, weight: .semibold, design: .rounded))
+                }.padding(.leading, 9).padding(.bottom, 23)
+                ForEach(Page.allCases, id: \.self) { item in
+                    Button {
+                        prefs.page = item
+                        prefs.feedback = ""
+                        keys.cancelRecording()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: item.icon).frame(width: 19)
+                            Text(item.rawValue)
+                            Spacer()
+                        }.padding(.horizontal, 12).frame(height: 36).contentShape(Rectangle())
+                            .foregroundStyle(prefs.page == item ? Color.jade : Color.white.opacity(0.8))
+                            .background(prefs.page == item ? Color.jade.opacity(0.115) : .clear, in: RoundedRectangle(cornerRadius: 10))
+                    }.buttonStyle(.plain)
+                }
+                Spacer()
+                Text("v" + prefs.version).font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Color.muted).padding(12)
+            }.padding(.top, 49).padding(.horizontal, 14).padding(.bottom, 10).frame(width: 176)
+                .background(Color.black.opacity(0.27))
+            VStack(alignment: .leading, spacing: 16) {
+                Text(prefs.page.rawValue).font(.system(size: 23, weight: .semibold))
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        switch prefs.page {
+                        case .general: general
+                        case .launch: launch
+                        case .agents: agents
+                        case .rules: rules
+                        case .about: about
+                        }
+                        if !prefs.feedback.isEmpty { note(prefs.feedback, tint: .jade) }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 12)
+                }
+            }.padding(.top, 43).padding(.horizontal, 26).padding(.bottom, 15)
+        }.frame(width: 692, height: 498).background(Color.ink)
+            .environment(\.colorScheme, .dark).tint(.jade).toggleStyle(.switch).controlSize(.small)
+            .font(.system(size: 13))
+    }
+
+    private var general: some View {
+        Group {
+            group {
+                HStack {
+                    Text("显示位置")
+                    Spacer()
+                    Picker("", selection: $model.screenChoice) {
+                        Text("优先使用内建刘海").tag("auto")
+                        Text("主显示器").tag("main")
+                        ForEach(NSScreen.screens, id: \.islandID) { screen in
+                            Text(screen.localizedName).tag(screen.islandID)
+                        }
+                    }.labelsHidden().frame(maxWidth: 210)
+                }
+                row("指针悬停时展开", $model.hover)
+                row("显示 Codex 剩余额度", $model.showQuota)
+                row("隐藏空闲会话", $model.hideIdle)
+                row("隐藏会话标题和项目名", $model.hideProjects)
+            }
+            group {
+                row("待确认、完成和错误时展开提示", $model.banners)
+                row("系统通知", Binding(get: { model.systemAlerts }, set: prefs.alerts))
+                row("播放提示音", $model.sound)
+            }
+            group { row("登录时启动", Binding(get: { prefs.login }, set: prefs.login)) }
+        }
+    }
+
+    private var launch: some View {
+        Group {
+            group {
+                HStack {
+                    Text("全局启动键")
+                    Spacer()
+                    Button(keys.recording ? "按下新快捷键 · Esc 取消" : keys.binding.title) { keys.record() }
+                        .keyboardShortcut(.defaultAction).controlSize(.regular)
+                    Button("还原") { keys.register(.standard) }
+                }
+                HStack(spacing:5) {
+                    ForEach(SoloModifier.allCases, id:\.rawValue) { item in
+                        Button {
+                            keys.register(Shortcut(code:item.rawValue, modifiers:0))
+                        } label: {
+                            Text(item.name).font(.system(size:11,weight:.medium))
+                                .frame(maxWidth:.infinity).frame(height:29)
+                                .foregroundStyle(keys.binding.solo == item ? Color.ink : Color.white)
+                                .background(keys.binding.solo == item ? Color.jade : .white.opacity(0.085),
+                                            in:RoundedRectangle(cornerRadius:7))
+                        }.buttonStyle(.plain).accessibilityLabel("单按 " + item.name)
+                    }
+                }
+                note(keys.recording ? "按下并松开修饰键，或输入任意键或组合键。Esc 取消。" :
+                     "单独轻按并松开即可唤起。组合键、长按及鼠标操作会取消。点上方当前键可录制其他按键。")
+            }
+            if let issue = keys.issue { note(issue, tint:.amber) }
+            if keys.binding.solo != nil && !keys.listening {
+                note("系统可能限制全局单键。若没有响应，请允许「输入监控」后重新检测。" +
+                     (keys.fallbackActive ? "也可按 ⌥J 唤起。" : ""), tint:.amber)
+                HStack {
+                    Button("允许输入监控") { keys.requestAccess() }
+                    Button("打开系统设置") {
+                        NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!)
+                    }
+                    Button("重新检测") { keys.register(keys.binding) }
+                }
+            }
+            if keys.binding.solo == .fn {
+                note("请关闭浮引等工具的同键唤起，并将系统「按下 🌐 键时」设为「不执行任何操作」。")
+            }
+            group {
+                Text("按键或点击打开，空格搜索应用和暂存项").fontWeight(.semibold)
+                note("点击空键选择应用、文件、文件夹或网页。右键编辑，拖动两个键位可交换绑定。")
+                Button("打开启动器") { model.openLauncher() }.controlSize(.regular)
+            }
+        }
+    }
+
+    private var agents: some View {
+        AgentConnections(prefs: prefs, model: model, openGuide: openGuide)
+    }
+
+    private var rules: some View {
+        Group {
+            group {
+                row("自动确认指定文档的 Read 请求", Binding(get: { prefs.policy.enabled }, set: { value in
+                    var next = prefs.policy
+                    next.enabled = value
+                    prefs.setPolicy(next)
+                }))
+                note("仅适用于 Claude Code 的 PermissionRequest。工作目录、文件路径和内容必须全部匹配。修改文件后请重新添加。")
+            }
+            if !prefs.installed.contains(.claude) {
+                note("尚未启用 Claude Code Hook。请先前往「接入 Agent」。", tint: .amber)
+            }
+            HStack {
+                Text("允许列表 · \(prefs.policy.rules.count)").fontWeight(.semibold)
+                Spacer()
+                Button("添加文档…") { prefs.addRule() }
+            }
+            if !prefs.policy.rules.isEmpty {
+                group {
+                    ForEach(prefs.policy.rules) { rule in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(rule.file).lineLimit(1).truncationMode(.middle)
+                                note(rule.project)
+                            }.help(rule.file)
+                            Spacer()
+                            IconButton("minus.circle", "移除规则") {
+                                var next = prefs.policy
+                                next.rules.removeAll { $0.id == rule.id }
+                                prefs.setPolicy(next)
+                            }
+                        }
+                    }
+                }
+            }
+            note("只可选不超过 2 MB 的 .md、.txt 或 .rst 普通文件。请勿加入敏感文档。命令、写入和其他工具仍由客户端处理。退出工作台后，已接入的 Hook 仍按规则执行。")
+        }
+    }
+
+    private var about: some View {
+        Group {
+            group {
+                HStack(spacing: 12) {
+                    Mark(size: 43)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("jiavis-island").font(.system(size: 19, weight: .semibold, design: .rounded))
+                        note("贾维斯刘海工作台 · " + prefs.version)
+                    }
+                }
+                Text("本地运行，无需登录。").fontWeight(.medium)
+                note("应用不会上传会话、文件或按键。暂存区保存文件引用。会话状态取自 Agent 日志和本机事件，实际执行结果请以客户端为准。")
+            }
+            group {
+                Button("打开数据目录") { NSWorkspace.shared.open(model.library.root) }
+                Button("接入与隐私说明") { openGuide() }
+                Button("退出 jiavis-island") { NSApp.terminate(nil) }
+            }
+            note("卸载前，请先移除接入的 Hook 并关闭登录时启动。")
+        }
+    }
+
+    private func openGuide() {
+        if let url = Bundle.main.url(forResource: "GUIDE", withExtension: "txt") { NSWorkspace.shared.open(url) }
+        else { prefs.feedback = "未找到应用内指南，请查看项目 README。" }
+    }
+
+    private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14, content: content)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+            .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.line))
+    }
+
+    private func note(_ value: String, tint: Color = .muted) -> some View {
+        Text(value).font(.system(size: 12)).foregroundStyle(tint).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func row(_ title: String, _ value: Binding<Bool>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Toggle(title, isOn: value).labelsHidden()
+        }.frame(minHeight: 21)
+    }
+}

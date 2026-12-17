@@ -1,0 +1,49 @@
+# 验收与发布
+
+当前版本为本地预览版。源代码可独立构建，默认不上传产物，也不进行自动更新。最低部署目标是 macOS 13。构建时使用 macOS 14 SDK 或更高版本。
+
+## 从干净目录验证
+
+```sh
+make test
+make release
+cd dist
+shasum -a 256 -c SHA256SUMS
+codesign --verify --deep --strict --verbose=2 jiavis-island.app
+lipo -archs jiavis-island.app/Contents/MacOS/jiavis-island
+lipo -archs jiavis-island.app/Contents/Helpers/jiavis
+jiavis-island.app/Contents/Helpers/jiavis doctor
+```
+
+测试在临时目录中构造日志和客户端设置，调用调试版 CLI，检查事件、权限、快捷键注册和原生数据传递。测试时需要可用的 macOS 图形会话。安装 Node.js 后还会运行 OpenCode 状态映射测试。
+
+仅装 Command Line Tools 的机器可能出现 SwiftPM 查询 XCTest 平台路径的警告。本仓库通过独立检查程序运行测试。Apple ld 1053.12 在部分 Release 链接中会触发 Layout.cpp 断言，构建脚本对此版本切换到同套工具链的经典链接器。
+
+## 产物
+
+`make release` 从 Info.plist 读取版本，构建 arm64 和 x86_64 两个切片，合并后先签名内置工具，再签名外层应用。打包脚本检查双架构、DMG 校验和、解压后的严格签名和 CLI 启动。源码包只收录项目代码、使用说明、示例图片、测试、集成和构建脚本，不收录编译缓存或本机配置。
+
+| 文件 | 用途 |
+| --- | --- |
+| dist/jiavis-island.app | 本机运行，正式使用前放到固定位置 |
+| dist/jiavis-island-版本-universal.dmg | 可拖放的磁盘镜像，带 Applications 入口 |
+| dist/jiavis-island-版本-universal.zip | 应用压缩包 |
+| dist/jiavis-island-版本-source.zip | 独立的开源代码目录 |
+| dist/SHA256SUMS | 以上三个分发文件的 SHA-256 |
+
+## 发布边界
+
+本地 ad hoc 签名只便于测试本机产物。外部下载后可能受到 Gatekeeper 限制。向公众分发前需要开发者自行配置 Developer ID，使用 `SIGNING_IDENTITY` 指定签名身份，并按 [Apple 公证流程](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) 对待发布产物完成公证、装订与校验。最终归档变化后重算校验值。仓库不保存证书或凭据，也不自动对外提交或发布。
+
+## 交互验收清单
+
+- [ ] 在有刘海和外接显示器上展开、收起、固定、切换屏幕，确认不抢走前台编辑器焦点。
+- [ ] 发起真实 Codex、Claude Code 和 WorkBuddy 会话，比较进行中、提问、完成、中断及日志过期状态。冷启动不重放历史通知。
+- [ ] 观察进行中、等待和结束后的用时。验证两种限额窗口、过期隐藏、悬停上下文余量以及停用数据源时的行为。
+- [ ] 对每种可选客户端做一次完整回合，检查安装前后配置差异、Hook 信任、拒绝授权和移除。不要使用包含敏感文档的项目做试验。
+- [ ] 从访达多选拖入文件和目录。预览并复制到其他应用，重启后检查置顶和恢复。移除引用后检查原件。
+- [ ] 从其他应用单按 Option 或按备用 ⌥J，检查搜索、回车、Esc、拖放换位和四种目标。切换不同输入法复核物理键位。
+- [ ] 用实体键盘验证左右 Option、fn、录制的普通键、系统组合键、原有冲突工具、拒绝输入监控和重新授权。
+- [ ] 在干净的 Intel 与 Apple Silicon 设备上验证安装、登录项、升级和卸载。检查签名身份与公证状态。
+
+清单用于逐次验收，构建通过不会自动勾选未执行的硬件或客户端测试。
