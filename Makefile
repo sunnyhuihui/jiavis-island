@@ -7,7 +7,7 @@ run: build
 	open dist/jiavis-island.app
 install: build
 	swift scripts/Install.swift
-	open "$HOME/Applications/jiavis-island.app"
+	open "$(HOME)/Applications/jiavis-island.app"
 release:
 	bash scripts/release.sh
 previews:
