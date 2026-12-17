@@ -1,0 +1,19 @@
+name: macOS
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test-and-build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Core, AppKit and adapter tests
+        run: make test
+      - name: Build both architectures
+        run: UNIVERSAL=1 bash scripts/build.sh
+      - name: Verify application
+        run: |
+          codesign --verify --deep --strict dist/jiavis-island.app
+          lipo dist/jiavis-island.app/Contents/MacOS/jiavis-island -verify_arch arm64 x86_64
+          dist/jiavis-island.app/Contents/Helpers/jiavis --help
