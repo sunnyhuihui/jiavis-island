@@ -1,0 +1,131 @@
+import SwiftUI
+import AppKit
+import IslandCore
+
+#if DEBUG
+@MainActor
+enum Preview {
+    static func render(_ destination: URL) throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        try LocalData.ensure(destination)
+        let library = Library(root: temp, defaults: Launcher.defaults())
+        let launcher = Launcher(library: library)
+        launcher.side = 69
+        func keyboard(_ file: String) throws {
+            try save(LauncherView(model: launcher).frame(width: 1096, height: 504),
+                     to: destination.appendingPathComponent(file + ".png"))
+        }
+        try keyboard("launcher")
+        let choices = ["Utilities/Terminal", "Notes", "Calendar", "Calculator", "Reminders",
+                       "Music", "Mail", "Photos", "Preview", "Maps"].compactMap {
+            try? LinkTarget(file: URL(fileURLWithPath: "/System/Applications/\($0).app"))
+        }
+        launcher.previewPicker(16, applications: choices)
+        try keyboard("picker")
+
+        let suite = "jiavis-island.preview." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let island = IslandModel(library: library, defaults: defaults)
+        let now = Date()
+        func example(_ id: String, _ provider: String, _ title: String, _ project: String,
+                     _ detail: String, _ state: AgentState, _ seconds: Double) -> AgentSession {
+            var row = AgentSession(id: id, provider: provider, project: project, detail: detail,
+                                   state: state, updatedAt: state == .waiting ? now - 26 : now)
+            row.title = title
+            row.startedAt = now - seconds
+            return row
+        }
+        island.sessions = [
+            example("claude:fa713", "Claude Code", "审阅 API 变更", "Atlas", "等待你的操作", .waiting, 182),
+            example("codex:ba265", "Codex", "优化启动器搜索", "jiavis-island", "运行命令", .working, 792),
+            example("workbuddy:bfd70", "WorkBuddy", "整理本周发布记录", "Studio", "整理回复", .working, 183),
+            example("gemini:c13d1", "Gemini CLI", "检查文档链接", "Docs", "本轮结束", .completed, 94)
+        ]
+        island.sessions[1].quota = [
+            Quota(label: "5 小时", usedPercent: 24, resetsAt: now + 9800),
+            Quota(label: "7 天", usedPercent: 66, resetsAt: now + 259200)
+        ]
+        island.sessions[1].contextRemaining = 136_480
+        island.expanded = true
+        try save(IslandView(model: island), to: destination.appendingPathComponent("activity.png"))
+        try save(Cover(island: island), to: destination.appendingPathComponent("cover.png"))
+
+        island.tab = .shelf
+        var document = ShelfItem(try JSONDecoder().decode(LinkTarget.self, from: Data(
+            #"{"kind":"文件","title":"交互设计稿.pdf","location":"file:///Users/Shared/Design/%E4%BA%A4%E4%BA%92%E8%AE%BE%E8%AE%A1%E7%A8%BF.pdf"}"#.utf8)))
+        document.pinned = true
+        island.shelf = try [
+            document,
+            ShelfItem(LinkTarget(website:"https://developer.apple.com/design", title:"Apple Design")),
+            ShelfItem(LinkTarget(file: URL(fileURLWithPath:"/Applications"))),
+            ShelfItem(LinkTarget(website:"https://github.com/sunnyhuihui/jiavis-island", title:"jiavis-island · GitHub"))
+        ]
+        try save(IslandView(model: island), to: destination.appendingPathComponent("shelf.png"))
+    }
+
+    private struct Cover: View {
+        let island: IslandModel
+        var body: some View {
+            ZStack(alignment: .top) {
+                Color(red: 0.043, green: 0.060, blue: 0.085)
+                RadialGradient(colors: [.jade.opacity(0.28), .clear], center: .topTrailing,
+                               startRadius: 55, endRadius: 630)
+                RadialGradient(colors: [.indigo.opacity(0.44), .clear], center: .bottom,
+                               startRadius: 10, endRadius: 415)
+                Canvas { context, _ in
+                    for n in 0..<38 {
+                        let t = CGFloat(n)
+                        var path = Path()
+                        path.move(to: CGPoint(x: -20, y: 369 + t * 4))
+                        path.addCurve(to: CGPoint(x: 1170, y: 65 + t * 6),
+                                      control1: CGPoint(x: 400, y: 599 - t * 7),
+                                      control2: CGPoint(x: 692, y: 525 + t * 7))
+                        context.stroke(path, with: .color(Color.jade.opacity(0.24)), lineWidth: 0.65)
+                    }
+                }
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 18) {
+                        HStack(spacing: 9) {
+                            Mark(size: 50)
+                            Text("jiavis-island").font(.system(size: 51, weight: .bold, design: .rounded))
+                        }
+                        Text("贾维斯刘海工作台").font(.system(size: 27, weight: .semibold))
+                        Text("跟进 Agent 进度 · 暂存文件 · 一键启动")
+                            .font(.system(size: 18)).foregroundStyle(.white.opacity(0.78))
+                        HStack(spacing: 9) {
+                            Text("⌥  Option").font(.system(size: 14, weight: .medium, design: .rounded))
+                                .foregroundStyle(Color.jade).padding(.horizontal, 11).padding(.vertical, 6)
+                                .background(Color.jade.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
+                            Text("唤起启动器").font(.system(size: 14))
+                        }.padding(.top, 17)
+                    }.padding(.top, 83)
+                    Spacer()
+                    IslandView(model: island).shadow(color:.black.opacity(0.45), radius:24, y:14)
+                }.padding(.horizontal, 78)
+            }
+            .foregroundStyle(.white)
+            .frame(width: 1096, height: 456)
+            .clipShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
+        }
+    }
+
+    static func save<V: View>(_ view: V, to dest: URL) throws {
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, .dark))
+        let frame = NSRect(origin: .zero, size: host.fittingSize)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date() + 0.07)
+        host.layoutSubtreeIfNeeded()
+        guard let bitmap = host.bitmapImageRepForCachingDisplay(in: frame) else { throw CocoaError(.fileWriteUnknown) }
+        host.cacheDisplay(in: frame, to: bitmap)
+        guard let data = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+        try data.write(to: dest)
+    }
+}
+#endif
