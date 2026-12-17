@@ -47,6 +47,74 @@ enum SelfCheck {
         window.contentView = nil
     }
 
+    private static func directKeys(_ keys: HotKeys, shortcut: Shortcut) {
+        let blocker = GlobalHotKeys()
+        blocker.start()
+        defer { blocker.stop() }
+        // A user may already be running the release. Do not displace any of its shortcuts.
+        guard let code = Keyboard.rows.joined().first(where: { $0 != Keyboard.grave && blocker.install(.option($0)) })
+        else {
+            print("– No free Option chord for the system conflict check")
+            return
+        }
+        let chord = Shortcut.option(code)
+        let id = chord.identifier
+        var calls = 0
+        blocker.perform = { value in precondition(value == chord); calls += 1 }
+        // Send an in-process Carbon notification, never a system keyboard event.
+        func deliver(_ kind: Int) {
+            var event: EventRef?
+            var hotkey = EventHotKeyID(signature:0x4a495653,id:id)
+            let status = CreateEvent(nil,OSType(kEventClassKeyboard),UInt32(kind),GetCurrentEventTime(),0,&event)
+            precondition(status == noErr)
+            guard let event else { preconditionFailure("missing hotkey notification") }
+            defer { ReleaseEvent(event) }
+            precondition(SetEventParameter(event, EventParamName(kEventParamDirectObject),EventParamType(typeEventHotKeyID),
+                                           MemoryLayout<EventHotKeyID>.size,&hotkey) == noErr)
+            precondition(SendEventToEventTarget(event,GetApplicationEventTarget()) == noErr)
+        }
+        deliver(kEventHotKeyPressed)
+        deliver(kEventHotKeyPressed)
+        precondition(calls == 1, "key repeat cannot toggle back")
+        deliver(kEventHotKeyReleased)
+        deliver(kEventHotKeyPressed)
+        precondition(calls == 2, "no time-based debounce")
+        keys.directEnabled = true
+        keys.updateBindings([code])
+        precondition(keys.conflicts == [chord.title] && keys.actions.isEmpty && keys.isRegistered)
+        blocker.retain([])
+        precondition(!blocker.handle(id,down:true), "a retired hotkey cannot act")
+        keys.updateBindings([code])
+        precondition(keys.actions == [code:.target(code)] && keys.conflicts.isEmpty)
+        keys.record()
+        precondition(blocker.install(chord), "recording suspends Option chords")
+        blocker.retain([])
+        keys.cancelRecording()
+        precondition(!blocker.install(chord), "recording cancellation restores the chord")
+        keys.register(chord)
+        precondition(keys.isRegistered && keys.actions[code] == nil, "explicit launcher shortcut takes precedence")
+        keys.register(shortcut)
+        precondition(keys.actions[code] == .target(code))
+        keys.updateBindings([])
+        precondition(blocker.install(chord), "removing a binding frees the key")
+        blocker.retain([])
+        keys.updateBindings([code])
+        keys.directEnabled = false
+        precondition(keys.actions.isEmpty && blocker.install(chord), "opt-out releases all direct shortcuts")
+        print("✓ 按键去重、快速连按、冲突隔离、录制恢复、绑定和释放")
+    }
+
+    private static func windowFilter() {
+        func row(_ pid: pid_t, _ layer: Int = 0, width: Double = 360, alpha: Double = 1) -> [String:Any] {
+            [kCGWindowOwnerPID as String: pid, kCGWindowLayer as String: layer, kCGWindowAlpha as String: alpha,
+             kCGWindowBounds as String: CGRect(x:0,y:0,width:width,height:240).dictionaryRepresentation]
+        }
+        let rows = [row(10),row(21),row(10),row(10,5),row(10,width:1),row(10,alpha:0),row(10),[:]]
+        precondition(AppWindows.count(rows,pid:10) == 3, "other apps and transient panels must be excluded")
+        precondition(AppWindows.count(rows,pid:21) == 1 && AppWindows.count(rows,pid:42) == 0)
+        print("✓ 按前台应用隔离普通窗口，排除浮层、透明窗口和占位窗口")
+    }
+
     static func run() throws {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("jiavis-ui-" + UUID().uuidString)
         try LocalData.ensure(temp)
@@ -145,6 +213,8 @@ enum SelfCheck {
         let conflict = HotKeys(settings: settings)
         conflict.start()
         precondition(conflict.issue != nil && !conflict.isRegistered, "expected duplicate shortcut conflict")
+        directKeys(keys, shortcut:shortcut)
+        windowFilter()
         keys.stop()
         conflict.register(shortcut)
         precondition(conflict.isRegistered && conflict.issue == nil, "could not re-register shortcut")

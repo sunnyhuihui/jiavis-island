@@ -12,6 +12,13 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
     let library: Library
     private var panel: LauncherPanel?
     private var monitor: Any?
+    private let switcher = ApplicationSwitch()
+    private(set) var previewing = false
+    private var overviewGeneration = 0
+    @Published var optionActions: [UInt16: OptionAction] = [:]
+    @Published var windowCount: Int?
+    private(set) var frontName = ""
+    var bindingsChanged: (Set<UInt16>) -> Void = { _ in }
     weak var searchField: NSTextField?
     weak var pickerField: NSTextField?
     private var hostedSize = NSSize.zero
@@ -64,26 +71,34 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
         bindings = library.bindings
     }
 
-    func show() {
+    func show(preview: Bool = false) {
         guard let screen = NSScreen.atPointer else { return }
-        if isVisible { hide(); return }
-        editing = false
-        searching = false
-        pickerKey = nil
-        query = ""
-        message = library.hasLoadError ? ShortcutError.corruptData.localizedDescription : ""
-        hovered = nil
-        bindings = library.bindings
+        if isVisible {
+            if !preview { hide() }
+            return
+        }
+        previewing = preview
+        if editing { editing = false }
+        if hasInput { stopSearch() }
+        if !query.isEmpty { query = "" }
+        if !message.isEmpty || library.hasLoadError {
+            message = library.hasLoadError ? ShortcutError.corruptData.localizedDescription : ""
+        }
+        if hovered != nil { hovered = nil }
+        if bindings != library.bindings { bindings = library.bindings }
         let available = screen.visibleFrame
         let width = min(1096, available.width - 36)
-        gap = width >= 960 ? 9 : 6
-        side = floor(min((width - 56 - gap * 12) / 13.35, (available.height - 245) / 4))
+        let spacing: CGFloat = width >= 960 ? 9 : 6
+        if gap != spacing { gap = spacing }
+        let keySize = floor(min((width - 56 - gap * 12) / 13.35, (available.height - 245) / 4))
+        if side != keySize { side = keySize }
         let size = NSSize(width: width, height: 4 * (side + 8) + 3 * gap + 169)
         if panel == nil {
             let window = LauncherPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                        backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.isFloatingPanel = true
+            window.animationBehavior = .none
             window.becomesKeyOnlyIfNeeded = false
             window.hidesOnDeactivate = false
             window.isOpaque = false
@@ -103,7 +118,23 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
             hostedSize = size
             panel.contentView = NSHostingView(rootView: LauncherView(model: self).frame(width: size.width, height: size.height))
         }
-        panel.setFrame(frame, display: true)
+        if !panel.frame.equalTo(frame) { panel.setFrame(frame, display:false) }
+        updateWindowCount()
+        // Keep the foreground app's keyboard focus during an Option hold.
+        // Only a solo release should turn the preview into a key window.
+        if preview { panel.orderFrontRegardless() }
+        else { takeFocus() }
+    }
+
+    func finishPreview(commit: Bool) {
+        guard previewing else { return }
+        previewing = false
+        if commit { takeFocus() }
+        else { hide() }
+    }
+
+    private func takeFocus() {
+        guard let panel, monitor == nil else { return }
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(nil)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -113,9 +144,63 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     func hide() {
+        previewing = false
+        overviewGeneration &+= 1
         if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
         if hasInput { stopSearch() }
         panel?.orderOut(nil)
+    }
+
+    private func updateWindowCount() {
+        overviewGeneration &+= 1
+        let generation = overviewGeneration
+        windowCount = nil
+        frontName = ""
+        guard optionActions[Keyboard.grave] == .windows, bindings[Keyboard.grave] == nil,
+              let app = NSWorkspace.shared.frontmostApplication else { return }
+        frontName = app.localizedName ?? ""
+        let pid = app.processIdentifier
+        DispatchQueue.global(qos:.userInitiated).async {
+            let count = AppWindows.count(for:pid)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.overviewGeneration == generation, self.isVisible else { return }
+                self.windowCount = count
+            }
+        }
+    }
+
+    func perform(_ action: OptionAction) {
+        switch action {
+        case .windows:
+            if isVisible { hide() }
+            AppWindows.show { [weak self] in
+                self?.report("无法显示应用窗口，请试用系统快捷键 ⌃↓。")
+            }
+        case .target(let code):
+            guard let target = library.bindings[code] else { return }
+            if target.kind == .application {
+                // The nonactivating panel can disappear after the OS has the request.
+                // Keep its display and focus work off the path to the target app.
+                switcher.toggle(target) { [weak self] in self?.report("无法切换「\(target.title)」，请检查绑定。") }
+                if isVisible {
+                    let generation = overviewGeneration
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.overviewGeneration == generation else { return }
+                        self.hide()
+                    }
+                }
+            } else {
+                if isVisible { hide() }
+                do { try openTarget(target) }
+                catch { report("无法打开「\(target.title)」，请检查绑定。") }
+            }
+        }
+    }
+
+    private func report(_ error: String) {
+        if !isVisible { show() }
+        overviewGeneration &+= 1
+        message = error
     }
 
     func windowDidResignKey(_ notification: Notification) {
@@ -168,7 +253,8 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     func press(_ key: UInt16) {
-        if let target = bindings[key], !editing { launch(target) }
+        if !editing, bindings[key] == nil, optionActions[key] == .windows { perform(.windows) }
+        else if let target = bindings[key], !editing { launch(target) }
         else { pickApplication(key) }
     }
 
@@ -181,6 +267,7 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
         do {
             try library.bind(key, target: target, swapFrom: from)
             bindings = library.bindings
+            bindingsChanged(Set(bindings.keys))
             message = ""
         } catch { message = error.localizedDescription }
     }

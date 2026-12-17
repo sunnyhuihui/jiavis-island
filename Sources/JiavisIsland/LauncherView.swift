@@ -112,14 +112,23 @@ struct LauncherView: View {
             } else if model.searching {
                 KeyHint("↑ ↓"); Text("选择"); KeyHint("↩"); Text("打开")
             } else if let key = model.hovered {
-                KeyHint(Keyboard.keys[key] ?? "")
-                if let item = model.bindings[key] {
+                let direct = !model.editing && model.optionActions[key] != nil
+                KeyHint((direct ? "⌥ " : "") + (Keyboard.keys[key] ?? ""))
+                if !model.editing && model.optionActions[key] == .windows && model.bindings[key] == nil {
+                    Text(model.frontName.isEmpty ? "当前应用" : model.frontName).foregroundStyle(.white)
+                    if let count = model.windowCount { Text("当前桌面 \(count) 个窗口") }
+                    Text("查看所有窗口")
+                } else if let item = model.bindings[key] {
                     Text(item.title).foregroundStyle(.white)
                     Text(item.subtitle).truncationMode(.middle)
                 } else { Text("点击选择应用、文件、文件夹或网页") }
             } else {
                 Circle().fill(Color.jade).frame(width: 6, height: 6)
-                Text(model.editing ? "点按键帽修改绑定，拖动图标交换位置" : "按键启动  ·  右键编辑  ·  拖入文件绑定")
+                if model.editing { Text("点按键帽修改绑定，拖动图标交换位置") }
+                else if model.optionActions.values.contains(where: { $0 != .windows }) {
+                    KeyHint("⌥ + 键位")
+                    Text("直接打开，再按隐藏应用  ·  右键编辑")
+                } else { Text("按键启动  ·  右键编辑  ·  拖入文件绑定") }
             }
             Spacer(minLength: 12)
             if !model.searching {
@@ -222,6 +231,8 @@ private struct KeyCap: View {
     let editing: Bool
     let hover: Bool
     let shelf: [ShelfItem]
+    let overview: Bool
+    let windowCount: Int?
     @State private var dropping = false
 
     init(model: Launcher, code: UInt16) {
@@ -233,6 +244,8 @@ private struct KeyCap: View {
         editing = model.editing
         hover = model.hovered == code
         shelf = model.library.shelf
+        overview = item == nil && !editing && model.optionActions[code] == .windows
+        windowCount = overview ? model.windowCount : nil
     }
 
     private var label: String { Keyboard.keys[code] ?? "" }
@@ -251,12 +264,17 @@ private struct KeyCap: View {
             }
             .contextMenu { bindingMenu }
             .onDrop(of: [DropReader.key] + DropReader.types, isTargeted: $dropping, perform: drop)
-            .help(item.map { $0.title + " · " + $0.subtitle } ?? "绑定到 " + label)
-            .accessibilityElement(children: .ignore).accessibilityLabel(label + " " + (item?.title ?? "未绑定"))
+            .help(overview ? "显示当前应用的所有窗口  ⌥ " + label : item.map { $0.title + " · " + $0.subtitle } ?? "绑定到 " + label)
+            .accessibilityElement(children: .ignore).accessibilityLabel(overview ? "当前应用窗口" : label + " " + (item?.title ?? "未绑定"))
+            .accessibilityValue(windowCount.map { "当前桌面 \($0) 个窗口" } ?? "")
             .accessibilityAddTraits(.isButton).accessibilityAction { model.press(code) }
     }
 
     @ViewBuilder private var bindingMenu: some View {
+        if model.optionActions[code] == .windows {
+            Button("显示当前应用的所有窗口") { model.perform(.windows) }
+            Divider()
+        }
         ForEach([LinkTarget.Kind.application, .file, .folder, .website], id: \.rawValue) { kind in
             Button("绑定" + kind.rawValue + "…") {
                 DispatchQueue.main.async { model.choose(kind, key: code) }
@@ -340,6 +358,23 @@ private struct KeyCap: View {
                     Image(systemName: "pencil.circle.fill").font(.system(size: 14)).foregroundStyle(Color.jade)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(6)
                 }
+            } else if overview {
+                VStack(spacing: max(4, side * 0.08)) {
+                    Image(systemName:"macwindow.on.rectangle")
+                        .font(.system(size:side * 0.37,weight:.medium)).foregroundStyle(Color.jade)
+                    Text("应用窗口").font(.system(size:min(11,side * 0.155), weight:.medium))
+                        .foregroundStyle(Color.white.opacity(0.85))
+                }.offset(y:7)
+                HStack {
+                    Text(label).font(.system(size:12, weight:.bold, design:.rounded))
+                    Spacer()
+                    if let windowCount {
+                        Text("\(windowCount)").font(.system(size:10,weight:.bold,design:.rounded)).monospacedDigit()
+                            .padding(.horizontal,4).frame(minWidth:15,minHeight:15)
+                            .background(Color.jade.opacity(0.16), in:Capsule())
+                    }
+                }.foregroundStyle(Color.jade).padding(.horizontal,7).padding(.top,5)
+                    .frame(maxHeight:.infinity,alignment:.top)
             } else {
                 Text(label).font(.system(size: 19, weight: .semibold, design: .rounded))
                     .foregroundStyle(emphasis ? Color.jade : Color.white.opacity(0.43))

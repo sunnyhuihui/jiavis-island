@@ -2,8 +2,9 @@ import Foundation
 
 /// Physical ANSI positions. Key codes keep bindings stable across input sources.
 public enum Keyboard {
+    public static let grave: UInt16 = 50
     public static let rows: [[UInt16]] = [
-        [50, 18, 19, 20, 21, 23, 22, 26, 28, 25, 29, 27, 24],
+        [grave, 18, 19, 20, 21, 23, 22, 26, 28, 25, 29, 27, 24],
         [12, 13, 14, 15, 17, 16, 32, 34, 31, 35, 33, 30, 42],
         [0, 1, 2, 3, 5, 4, 38, 40, 37, 41, 39],
         [6, 7, 8, 9, 11, 45, 46, 43, 47, 44]
@@ -43,23 +44,55 @@ public enum SoloModifier: UInt16, CaseIterable {
     }
 }
 
+/// Only these physical keys are registered with the system. The stored grave
+/// binding remains available when the window shortcut is turned off.
+public enum OptionAction: Equatable {
+    case target(UInt16)
+    case windows
+
+    public static func map(_ codes: Set<UInt16>, direct: Bool, windows: Bool) -> [UInt16: Self] {
+        var result = [UInt16: Self]()
+        if direct {
+            for code in codes where Keyboard.keys[code] != nil { result[code] = .target(code) }
+        }
+        if windows { result[Keyboard.grave] = .windows }
+        return result
+    }
+}
+
 /// A tap requires matching physical edges and no intervening input.
 public struct ModifierTap {
     private var press: (key: UInt16, time: TimeInterval, activity: UInt32)?
+    public static let holdDelay: TimeInterval = 0.18
+    public private(set) var isHolding = false
+    public var pendingOption: Bool {
+        guard let press else { return false }
+        return !isHolding && SoloModifier(keyCode: press.key) == .option
+    }
+
     public init() {}
-    public mutating func cancel() { press = nil }
+    public mutating func cancel() { press = nil; isHolding = false }
+
+    /// Invoked once by a one-shot timer. A chord can cancel this before it fires.
+    public mutating func beginHold(time: TimeInterval, activity: UInt32) -> Bool {
+        guard pendingOption, let press, time >= press.time + Self.holdDelay,
+              press.activity == activity else { return false }
+        isHolding = true
+        return true
+    }
 
     public mutating func handle(code: UInt16, down: Bool, mixed: Bool, time: TimeInterval,
                                 activity: UInt32 = 0) -> SoloModifier? {
         let previous = press
-        press = nil
+        let held = isHolding
+        cancel()
         guard !mixed, let modifier = SoloModifier(keyCode:code) else { return nil }
         if down {
             if previous == nil { press = (code,time,activity) }
             return nil
         }
         guard let previous, previous.key == code, activity == previous.activity,
-              (0...0.55).contains(time-previous.time) else { return nil }
+              (held || (0...0.55).contains(time-previous.time)) else { return nil }
         return modifier
     }
 }

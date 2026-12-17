@@ -40,7 +40,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         panel = IslandPanel(model)
         preferences = Preferences(model: model, hotkeys: keys, home: home)
         keys.toggle = { [weak self] in self?.toggleLauncher() }
-        keys.start()
+        keys.preview = { [weak self] in
+            guard let self else { return }
+            if self.model.expanded { self.panel.collapse() }
+            self.launcher.show(preview:true)
+        }
+        keys.endPreview = { [weak launcher] in launcher?.finishPreview(commit:$0) }
+        keys.perform = { [weak self] action in
+            guard let self else { return }
+            self.launcher.perform(action)
+            if self.model.expanded { self.panel.collapse() }
+        }
+        keys.actionsChanged = { [weak launcher] in launcher?.optionActions = $0 }
+        launcher.bindingsChanged = { [weak keys] in keys?.updateBindings($0) }
+        keys.start(bindings:Set(launcher.bindings.keys))
         model.openLauncher = { [weak self] in self?.toggleLauncher() }
         model.openSettings = { [weak self] in self?.settings() }
         model.openIntegrations = { [weak self] in
