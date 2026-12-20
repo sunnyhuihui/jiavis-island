@@ -196,6 +196,186 @@ try fixture("Hook adapters and explicit Read rules") { root in
     }
     rejects("unknown event") { _ = try bridge.process(row, provider: "custom", event: "other") }
 }
+try fixture("On-demand activity reads and private content filtering") { root in
+    let reader = ActivityReader(home:root)
+    for dir in reader.locations { try LocalData.ensure(dir) }
+    let codex = reader.locations[0].appendingPathComponent("rollout-detail.jsonl")
+    let claude = reader.locations[1].appendingPathComponent("cl.jsonl")
+    let buddy = reader.locations[2].appendingPathComponent("wb.jsonl")
+    var data = try record("session_meta",["payload":["id":"test","cwd":root.path]])
+    for event: [String:Any] in [
+        ["type":"user_message","message":"Check the tests"],
+        ["type":"reasoning","content":"never show"],
+        ["type":"agent_message","channel":"analysis","message":"never show"],
+        ["type":"agent_message","phase":"reasoning","message":"never show"],
+        ["type":"function_call","name":"exec_command","arguments":#"{"cmd":"swift test"}"#],
+        ["type":"function_call_output","output":"never show"],
+        ["type":"agent_message","message":"Done"],
+        ["type":"task_complete"]
+    ] { data.append(try record("event_msg",["payload":event])) }
+    try data.write(to:codex)
+    var clData = try record("user",["message":["content":"document"]])
+    clData.append(try record("assistant",["message":["content":[
+        ["type":"thinking","thinking":"never show"],["type":"text","text":"Ready"],
+        ["type":"tool_use","name":"Read","input":["file_path":"notes.md"]]
+    ]]]))
+    try clData.write(to:claude)
+    var wbData = Data()
+    for row: [String:Any] in [
+        ["role":"user","type":"message","content":[["type":"text","text":"Task"]]],
+        ["type":"reasoning","text":"never show"],
+        ["type":"function_call","name":"Read","arguments":#"{"file_path":"notes.md"}"#],
+        ["role":"assistant","type":"message","content":[["type":"output_text","text":"Complete"]]]
+    ] {
+        var obj = row
+        obj["timestamp"] = now.timeIntervalSince1970 * 1000
+        wbData.append(try JSONSerialization.data(withJSONObject:obj)+Data([10]))
+    }
+    try wbData.write(to:buddy)
+    let all = reader.poll(now:now)
+    let snapshot = try JSONEncoder().encode(all)
+    check(!String(decoding:snapshot,as:UTF8.self).contains("Check the tests"), "status never contains conversation")
+    let codexSteps = reader.steps(for:"codex:test")
+    check(codexSteps.map(\.kind) == [.user,.tool,.result,.assistant], "visible user, tool and reply")
+    check(codexSteps[1].text.contains("swift test"), "command overview")
+    let clSteps = reader.steps(for:"claude:cl")
+    check(clSteps.map(\.kind) == [.user,.assistant,.tool], "Claude content blocks")
+    let wbSteps = reader.steps(for:"workbuddy:wb")
+    check(wbSteps.map(\.kind) == [.user,.tool,.assistant], "WorkBuddy text and calls")
+    check(!(codexSteps + clSteps + wbSteps).contains { $0.text.contains("never show") }, "no hidden reasoning or tool bodies")
+    check(reader.steps(for:"codex:other").isEmpty, "unknown session")
+    try append(try record("event_msg",["payload":["type":"agent_message","message":"Second"]]),to:codex)
+    _ = reader.poll(now:now,changed:[codex])
+    check(reader.steps(for:"codex:test").last?.text == "Second", "new messages refresh")
+    try FileManager.default.removeItem(at:codex)
+    try FileManager.default.createSymbolicLink(at:codex,withDestinationURL:claude)
+    check(reader.steps(for:"codex:test").isEmpty, "do not read swapped transcripts")
+    let token = "sk-" + String(repeating:"a",count:30)
+    check(!SessionStep(.assistant,token).text.contains(token), "mask common token shapes")
+}
+
+try fixture("Prompt scope, approval policy and protocol constraints") { root in
+    let project = root.appendingPathComponent("project")
+    try LocalData.ensure(project)
+    let file = project.appendingPathComponent("README.md")
+    try Data("sample".utf8).write(to:file)
+    var row: [String:Any] = ["cwd":project.path,"session_id":"session","agent_id":"agent-child","tool_name":"Read",
+                             "hook_event_name":"PermissionRequest","tool_input":["file_path":file.path]]
+    func parse(_ agent: String = "claude", _ event: String = "PermissionRequest") -> AgentRequest? {
+        AgentRequest.hook(provider:agent,event:event,row:row)
+    }
+    let read = parse()!
+    check(read.session.id == "claude:session:child","permission is bound to the active child")
+    try check(read.document == ReadRule(project:project,file:file),"only an immutable document can be remembered")
+    check(read.accepts(AgentDecision(read.id,.remember)),"remember exact document")
+    if project.path.hasPrefix("/var/") || project.path.hasPrefix("/private/var/") {
+        let alias = project.path.hasPrefix("/private/") ? project.path : "/private" + project.path
+        var alternate = row
+        alternate["cwd"] = alias
+        alternate["tool_input"] = ["file_path":alias + "/README.md"]
+        check(ReadRule.permits(alternate,rules:[read.document!]),"system alias matches the chosen document")
+        alternate["tool_input"] = ["file_path":alias + "/sub/../README.md"]
+        check(!ReadRule.permits(alternate,rules:[read.document!]),"never normalize arbitrary traversal")
+    }
+    check(!read.accepts(AgentDecision(UUID(),.once)),"different request id")
+    check(!read.accepts(AgentDecision(read.id,.once),now:read.deadline),"expired responses never succeed")
+    check(!read.accepts(AgentDecision(read.id,.answer)),"no answer in place of a permission")
+    check(!read.accepts(AgentDecision(read.id,.deny,reason:String(repeating:"z",count:4097))),"bound denial text")
+    check(parse("gemini") == nil && parse("claude","Stop") == nil,"read-only providers and mismatches")
+    check(parse("codex")?.document == nil,"Codex has no persistent permissions")
+    row["tool_input"] = ["file_path":file.path,"unexpected":true] as [String:Any]
+    check(parse()?.document == nil,"extra input fields suppress remember")
+    row["tool_name"] = "Bash"
+    row["tool_input"] = ["command":"pwd"]
+    let shell = parse("codex")!
+    check(!shell.accepts(AgentDecision(shell.id,.remember)),"never remember commands")
+    check(shell.hookOutput(AgentDecision(shell.id,.handoff),row:row) == nil,"defer to the client")
+    row["tool_input"] = ["command":String(repeating:"z",count:16400)]
+    check(parse("codex") == nil,"never approve a clipped input")
+    row["tool_input"] = ["command":"abc\u{202E}xyz"]
+    check(parse("codex") == nil,"handoff on directional formatting in a command")
+    row["tool_name"] = "AskUserQuestion"
+    row["hook_event_name"] = "PreToolUse"
+    let q: [String:Any] = ["question":"A?", "multiSelect":true, "options":[["label":"a"],["label":"b"]]]
+    row["tool_input"] = ["questions":[q,q]]
+    check(parse("claude","PreToolUse") == nil,"no ambiguous duplicate questions")
+    row["tool_input"] = ["questions":[q,["question":"B?"]]]
+    let ask = parse("claude","PreToolUse")!
+    check(parse("codex","PreToolUse") == nil, "Claude-only format")
+    check(ask.questions[0].multiSelect == true && ask.questions.count == 2, "multi-question and multiple choice")
+    check(!ask.accepts(AgentDecision(ask.id,.answer,answers:["A?":"a"])),"partial replies disallowed")
+    check(!ask.accepts(AgentDecision(ask.id,.answer,answers:["A?":"a","B?":" "])),"blank replies disallowed")
+    let reply = AgentDecision(ask.id,.answer,answers:["A?":"a, b","B?":"Custom"])
+    check(ask.accepts(reply) && ask.hookOutput(reply,row:row) != nil,"complete multi-select reply")
+    let denial = ask.hookOutput(AgentDecision(ask.id,.deny,reason:"test"),row:row)?["hookSpecificOutput"] as? [String:Any]
+    check(denial?["permissionDecision"] as? String == "deny" && denial?["updatedInput"] == nil,"deny never sends an answer")
+    let bridge = Bridge(root:root)
+    _ = try bridge.process(row,provider:"claude",event:"completed",now:ask.session.updatedAt+1)
+    bridge.resolved(ask)
+    check(bridge.sessions(now:ask.session.updatedAt+2).first?.state == .completed,"late reply cannot revive a finished turn")
+}
+
+try fixture("Gemini transcript formats and overlapping notifications") { root in
+    let reader = ActivityReader(home:root,includeTitles:true)
+    let dir = reader.locations[3].appendingPathComponent("demo/chats")
+    try LocalData.ensure(dir)
+    let new = dir.appendingPathComponent("session-2026-demo.jsonl")
+    let old = dir.appendingPathComponent("session-2025-test.json")
+    let msg = try record("user",["content":[["text":"A public question"]]])
+    let reply = try record("gemini",["content":"Answer","thoughts":[["text":"private"]]],at:2)
+    let header = try JSONSerialization.data(withJSONObject:["sessionId":"g1","projectHash":"h","directories":[root.path]]) + Data([10])
+    try (header + msg + reply).write(to:new)
+    try JSONSerialization.data(withJSONObject:["sessionId":"g2","messages":[JSONSerialization.jsonObject(with:msg)]]).write(to:old)
+    try msg.write(to:dir.appendingPathComponent("other.jsonl"))
+    let items = reader.poll(now:now+4)
+    check(items.count == 2 && items.first?.provider == "Gemini CLI", "both formats only under chats")
+    check(items.first { $0.id == "gemini:g1" }?.state == .completed,"Gemini final")
+    check(items.first { $0.id == "gemini:g2" }?.state == .working,"Gemini JSON user")
+    check(reader.steps(for:"gemini:g1").map(\.text) == ["A public question","Answer"], "Gemini JSONL text")
+    check(reader.steps(for:"gemini:g2").map(\.text) == ["A public question"],"Gemini legacy detail")
+    let bytes = reader.bytesRead
+    _ = reader.poll(now:now+5,rescan:true)
+    check(reader.bytesRead == bytes,"Gemini idle cache")
+    let call = try record("gemini",["toolCalls":[["name":"read_file","status":"awaiting_approval"]]],at:5)
+    try append(call,to:new)
+    check(reader.poll(now:now+6,changed:[new]).first?.state == .waiting,"Gemini tool permission")
+}
+
+try fixture("Recent references, expiry and privacy") { root in
+    let library = Library(root:root)
+    let path = root.appendingPathComponent("草稿.md")
+    try Data("private-file-body".utf8).write(to:path)
+    let doc = try LinkTarget(file:path)
+    let web = try LinkTarget(website:"https://example.org/design",title:"private-label")
+    try library.add([doc,web,doc])
+    try library.update([])
+    let again = Library(root:root)
+    let recent = again.history
+    check(recent.count == 2 && Set(recent.map(\.location)) == [path,web.location], "history retains unique references after clear")
+    let store = root.appendingPathComponent("History.json")
+    let data = try String(contentsOf:store)
+    check(!data.contains("private-") && !data.contains("bookmark"), "only addresses and timestamps")
+    try FileManager.default.removeItem(at:path)
+    check(recent.filter(\.available).map(\.location) == [web.location], "unavailable file omitted, no network probe")
+    let link = try recent.first(where: { !$0.location.isFileURL })!.target()
+    try again.add([link])
+    try again.forget(link.location)
+    check(again.history.count == 1 && again.shelf.count == 1, "forget never removes active item")
+    try again.forget(nil)
+    check(Library(root:root).history.isEmpty, "clear persists")
+    try LocalData.save([ShelfReference(location:path, date:now-30*86400),
+                        ShelfReference(location:web.location,date:now-29*86400)], at:store)
+    let clean = Library(root:root)
+    check(clean.history.map(\.location) == [web.location], "automatic 30-day retention on launch")
+    try clean.pruneHistory(now:now+86400)
+    check(clean.history.isEmpty, "30 days is an exclusive boundary")
+    try Data("corrupt".utf8).write(to:store)
+    let damaged = Library(root:root)
+    try damaged.add([web])
+    try check(damaged.historyError && String(contentsOf:store) == "corrupt", "invalid archive never blocks active shelf")
+    try damaged.forget(nil)
+    check(!damaged.historyError, "explicit clear repairs corrupt archive")
+}
 try fixture("Key bindings and shelf") { root in
     let library = Library(root: root)
     let file = root.appendingPathComponent("work notes.txt")
@@ -468,7 +648,7 @@ try fixture("WorkBuddy database, transcript, configuration and cached reads") { 
     try settings.save(root:root)
     let muted = ActivityReader(home:root, sources:.load(root:root))
     check(muted.poll(now:now).isEmpty && muted.workBuddyQueries == 0, "disabled source stays unread")
-    settings.disabled = [.codex,.claude]
+    settings.disabled = [.codex,.claude,.gemini]
     settings.select(.workbuddy,folder:dir.deletingLastPathComponent())
     let custom = ActivityReader(home:root.appendingPathComponent("elsewhere"),sources:settings)
     check(custom.locations == [dir] && custom.poll(now:now).count == 2, "configured provider home")
