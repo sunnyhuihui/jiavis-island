@@ -39,9 +39,10 @@ if [[ "$configuration" == release ]]; then
 fi
 cp Resources/Info.plist "$app/Contents/"
 cp Resources/GUIDE.txt LICENSE "$app/Contents/Resources/"
-cp -R integrations "$app/Contents/Resources/"
-find "$app" -name .DS_Store -delete
-swift scripts/Icon.swift "$stage/Island.iconset"
+cp -R integrations Resources/AgentIcons "$app/Contents/Resources/"
+find "$app" \( -name .DS_Store -o -name '*.pyc' -o -name __pycache__ \) -delete
+cat Sources/JiavisIsland/MascotArt.swift scripts/Icon.swift > "$stage/Icon.swift"
+swift "$stage/Icon.swift" "$stage/Island.iconset"
 iconutil -c icns "$stage/Island.iconset" -o "$app/Contents/Resources/Island.icns"
 identity="${SIGNING_IDENTITY:--}"
 args=(--force --sign "$identity" --options runtime)
