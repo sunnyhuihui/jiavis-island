@@ -12,6 +12,8 @@ final class ActivityMonitor {
     private var timer: DispatchSourceTimer?
     private var notices = Notices()
     private var events: [AgentSession] = []
+    private var selection: (id:String,limit:Int,receive:([SessionStep]) -> Void)?
+    private var revision: String?
     private var lastRefresh = Date.distantPast
     private let update: ([AgentSession], [AgentSession]) -> Void
 
@@ -61,6 +63,23 @@ final class ActivityMonitor {
         tick.resume()
     }
 
+    func inspect(_ id: String?, limit: Int, receive: @escaping ([SessionStep]) -> Void) {
+        queue.async { [self] in
+            selection = id.map { ($0,limit,receive) }
+            revision = nil
+            publishSteps(force:true)
+        }
+    }
+
+    private func publishSteps(force: Bool = false) {
+        guard let selection else { return }
+        let next = reader.revision(for:selection.id)
+        guard force || next != revision else { return }
+        revision = next
+        let steps = reader.steps(for:selection.id,limit:selection.limit)
+        DispatchQueue.main.async { selection.receive(steps) }
+    }
+
     func rescan() { queue.async { [self] in refresh(rescan: true) } }
 
     private func refresh(changed: [URL] = [], rescan: Bool = false) {
@@ -73,6 +92,7 @@ final class ActivityMonitor {
         let live = reader.poll(now: now, changed: changed, rescan: full)
         let merged = AgentSession.merge(live + events, now: now)
         let alerts = notices.update(merged, now: now)
+        publishSteps()
         DispatchQueue.main.async { [update] in update(merged, alerts) }
     }
 

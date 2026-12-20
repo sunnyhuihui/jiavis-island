@@ -10,6 +10,7 @@ final class LauncherPanel: NSPanel {
 
 final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
     let library: Library
+    let artwork: Artwork
     private var panel: LauncherPanel?
     private var monitor: Any?
     private let switcher = ApplicationSwitch()
@@ -66,7 +67,8 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
         return paths.compactMapValues { try? LinkTarget(file: URL(fileURLWithPath: $0)) }
     }
 
-    init(library: Library) {
+    init(library: Library, artwork: Artwork? = nil) {
+        self.artwork = artwork ?? Artwork(root:library.root)
         self.library = library
         bindings = library.bindings
     }
@@ -107,7 +109,6 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
             window.level = .popUpMenu
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
             window.delegate = self
-            window.appearance = NSAppearance(named: .darkAqua)
             window.title = "jiavis-island · 快速启动"
             panel = window
         }

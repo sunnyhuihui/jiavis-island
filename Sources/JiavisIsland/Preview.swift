@@ -39,6 +39,7 @@ enum Preview {
             row.startedAt = now - seconds
             return row
         }
+        island.animate = false
         island.sessions = [
             example("claude:fa713", "Claude Code", "审阅 API 变更", "Atlas", "等待你的操作", .waiting, 182),
             example("codex:ba265", "Codex", "优化启动器搜索", "jiavis-island", "运行命令", .working, 792),
@@ -50,10 +51,48 @@ enum Preview {
             Quota(label: "7 天", usedPercent: 66, resetsAt: now + 259200)
         ]
         island.sessions[1].contextRemaining = 136_480
+        let notch = ZStack(alignment:.top) {
+            LinearGradient(colors:[Color(red:0.93,green:0.97,blue:1),Color(red:0.87,green:0.85,blue:1)],
+                           startPoint:.leading,endPoint:.trailing)
+            IslandView(model:island).overlay(Circle().fill(Color(white:0.13)).frame(width:8,height:8))
+        }.frame(width:540,height:61).clipShape(RoundedRectangle(cornerRadius:12))
+        try save(notch,to:destination.appendingPathComponent("notch.png"))
         island.expanded = true
         try save(IslandView(model: island), to: destination.appendingPathComponent("activity.png"))
         try save(Cover(island: island), to: destination.appendingPathComponent("cover.png"))
 
+        island.selected = island.sessions[1]
+        island.transcript = [
+            SessionStep(.user,"给快速启动器加上拼音首字母搜索，保留应用原名的匹配优先级。",date:now-125),
+            SessionStep(.assistant,"我会先补一条“备忘录 → bwl”的用例，再让索引在应用列表变化时更新。",date:now-118),
+            SessionStep(.tool,"Read  ·  ApplicationCatalog.swift",date:now-92),
+            SessionStep(.tool,"Bash  ·  swift run IslandChecks",date:now-47),
+            SessionStep(.assistant,"首字母匹配已通过，正在确认同名应用的排序。",date:now-3)
+        ]
+        try save(IslandView(model:island),to:destination.appendingPathComponent("detail.png"))
+        island.transcript.removeAll()
+        island.selected = island.sessions[0]
+        let row: [String:Any] = ["cwd":"/Projects/Atlas","session_id":"fa713","tool_name":"AskUserQuestion",
+            "hook_event_name":"PreToolUse","tool_input":["questions":[["header":"兼容策略","multiSelect":false,
+                "question":"新增的分页字段应该怎样兼容旧版本？",
+                "options":[["label":"保留旧字段","description":"新旧字段同时返回，方便旧版客户端过渡。"],
+                           ["label":"发布 v2 接口","description":"在新接口中启用分页，旧接口保持不变。"],
+                           ["label":"只修改文档"]]]]]]
+        island.pending = [AgentRequest.hook(provider:"claude",event:"PreToolUse",row:row)!]
+        try save(IslandView(model:island),to:destination.appendingPathComponent("question.png"),scheme:.light)
+        let tool: [String:Any] = ["cwd":"/Projects/Atlas","session_id":"fa713","tool_name":"Edit",
+            "hook_event_name":"PermissionRequest","tool_input":["file_path":"Sources/API/Page.swift",
+                "old_string":"let pageSize = params.limit!",
+                "new_string":"let pageSize = params.limit ?? 20",
+                "replace_all":false]]
+        island.pending = [AgentRequest.hook(provider:"claude",event:"PermissionRequest",row:tool)!]
+        try save(IslandView(model:island),to:destination.appendingPathComponent("approval.png"))
+        island.pending = []
+        island.selected = nil
+        island.animate = true
+        try save(AppearancePage(model:island,book:island.artwork).toggleStyle(.switch).padding(20).frame(width:530)
+            .background(Color.ink),to:destination.appendingPathComponent("appearance.png"),scheme:.light)
+        island.animate = false
         island.tab = .shelf
         var document = ShelfItem(try JSONDecoder().decode(LinkTarget.self, from: Data(
             #"{"kind":"文件","title":"交互设计稿.pdf","location":"file:///Users/Shared/Design/%E4%BA%A4%E4%BA%92%E8%AE%BE%E8%AE%A1%E7%A8%BF.pdf"}"#.utf8)))
@@ -65,6 +104,10 @@ enum Preview {
             ShelfItem(LinkTarget(website:"https://github.com/sunnyhuihui/jiavis-island", title:"jiavis-island · GitHub"))
         ]
         try save(IslandView(model: island), to: destination.appendingPathComponent("shelf.png"))
+        island.showingHistory = true
+        island.recent = island.shelf.enumerated().map { ShelfReference(location:$0.element.target.location,
+            date:now-Double(1 + $0.offset)*41140) }
+        try save(IslandView(model:island),to:destination.appendingPathComponent("history.png"),scheme:.light)
     }
 
     private struct Cover: View {
@@ -90,7 +133,7 @@ enum Preview {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 18) {
                         HStack(spacing: 9) {
-                            Mark(size: 50)
+                            Mascot(book:island.artwork,size:56)
                             Text("jiavis-island").font(.system(size: 51, weight: .bold, design: .rounded))
                         }
                         Text("贾维斯刘海工作台").font(.system(size: 27, weight: .semibold))
@@ -113,11 +156,12 @@ enum Preview {
         }
     }
 
-    static func save<V: View>(_ view: V, to dest: URL) throws {
-        let host = NSHostingView(rootView: view.environment(\.colorScheme, .dark))
+    static func save<V: View>(_ view: V, to dest: URL, scheme: ColorScheme = .dark) throws {
+        NSApp.appearance = NSAppearance(named:scheme == .light ? .aqua : .darkAqua)
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, scheme))
         let frame = NSRect(origin: .zero, size: host.fittingSize)
         let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = NSApp.appearance
         window.isOpaque = false
         window.backgroundColor = .clear
         window.contentView = host
@@ -125,7 +169,7 @@ enum Preview {
         RunLoop.main.run(until: Date() + 0.07)
         host.layoutSubtreeIfNeeded()
         guard let bitmap = host.bitmapImageRepForCachingDisplay(in: frame) else { throw CocoaError(.fileWriteUnknown) }
-        host.cacheDisplay(in: frame, to: bitmap)
+        window.effectiveAppearance.performAsCurrentDrawingAppearance { host.cacheDisplay(in:frame,to:bitmap) }
         guard let data = bitmap.representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
         try data.write(to: dest)
     }

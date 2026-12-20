@@ -2,14 +2,38 @@ import AppKit
 import SwiftUI
 import IslandCore
 
+enum IslandTheme: String, CaseIterable {
+    case system = "跟随系统", light = "浅色", dark = "深色"
+
+    var appearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named:.aqua)
+        case .dark: return NSAppearance(named:.darkAqua)
+        }
+    }
+}
+
 extension Color {
-    static let ink = Color(red: 0.052, green: 0.060, blue: 0.072)
-    static let jade = Color(red: 0.39, green: 0.93, blue: 0.79)
-    static let muted = Color(red: 0.64, green: 0.67, blue: 0.72)
-    static let lavender = Color(red: 0.69, green: 0.64, blue: 1)
-    static let amber = Color(red: 1, green: 0.76, blue: 0.40)
-    static let coral = Color(red: 1, green: 0.48, blue: 0.49)
-    static let line = Color.white.opacity(0.095)
+    static func adaptive(_ light: Int, _ dark: Int) -> Color {
+        Color(nsColor:NSColor(name:nil) { appearance in
+            let rgb = appearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed:CGFloat(rgb >> 16)/255, green:CGFloat((rgb >> 8) & 255)/255,
+                           blue:CGFloat(rgb & 255)/255, alpha:1)
+        })
+    }
+
+    static let ink = adaptive(0xF5F6FA, 0x101117)
+    static let surface = adaptive(0xFFFFFF, 0x1C1E26)
+    static let letters = adaptive(0x191C2A, 0xF7F8FC)
+    static let jade = adaptive(0x007461, 0x63EDCA)
+    static let muted = adaptive(0x616775, 0xACB1BF)
+    static let lavender = adaptive(0x5F50B5, 0xB7AAFF)
+    static let amber = adaptive(0xAB540B, 0xFFBD6B)
+    static let coral = adaptive(0xC13B47, 0xFF858F)
+    static let ocean = adaptive(0x1464C0, 0x87C4FF)
+    static let line = letters.opacity(0.11)
+    static let wash = letters.opacity(0.065)
 }
 
 extension AgentState {
@@ -17,7 +41,7 @@ extension AgentState {
         switch self {
         case .working: return .jade
         case .waiting: return .amber
-        case .completed: return Color(red: 0.53, green: 0.76, blue: 1)
+        case .completed: return .ocean
         case .failed: return .coral
         case .idle: return .muted
         }
@@ -30,23 +54,6 @@ extension AgentState {
         case .failed: return "exclamationmark.triangle.fill"
         case .idle: return "moon.fill"
         }
-    }
-}
-
-/// Jiavis mark, drawn at the actual display scale.
-struct Mark: View {
-    var size: CGFloat = 22
-    var body: some View {
-        Canvas { ctx, rect in
-            let s = rect.width / 24
-            var j = Path()
-            j.move(to: CGPoint(x: 5*s, y: 13*s))
-            j.addCurve(to: CGPoint(x: 18*s, y: 13*s), control1: CGPoint(x: 5*s, y: 22*s),
-                       control2: CGPoint(x: 18*s, y: 22*s))
-            j.addLine(to: CGPoint(x: 18*s, y: 5*s))
-            ctx.stroke(j, with: .color(.jade), style: StrokeStyle(lineWidth: 4.2*s, lineCap: .round))
-            ctx.fill(Path(ellipseIn: CGRect(x: 3*s, y: 3*s, width: 5*s, height: 5*s)), with: .color(.white))
-        }.frame(width: size, height: size)
     }
 }
 
@@ -71,10 +78,10 @@ struct IconButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: size * 0.48, weight: .medium))
-                .foregroundStyle(selected ? tint : (hover ? .white : Color.muted))
+            Image(systemName: symbol).symbolRenderingMode(.monochrome).font(.system(size: size * 0.48, weight: .medium))
+                .foregroundStyle(selected ? tint : (hover ? Color.letters : Color.muted))
                 .frame(width: size, height: size)
-                .background((selected ? tint : .white).opacity(hover || selected ? 0.1 : 0),
+                .background((selected ? tint : Color.letters).opacity(hover || selected ? 0.1 : 0),
                             in: RoundedRectangle(cornerRadius: size * 0.29))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { hover = $0 }.help(label).accessibilityLabel(label)
@@ -86,9 +93,9 @@ struct KeyHint: View {
     init(_ label: String) { self.label = label }
     var body: some View {
         Text(label).font(.system(size: 11, weight: .medium, design: .rounded))
-            .foregroundStyle(Color.white.opacity(0.84)).padding(.horizontal, 6)
+            .foregroundStyle(Color.letters.opacity(0.84)).padding(.horizontal, 6)
             .frame(minWidth: 20, minHeight: 19)
-            .background(Color.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 5))
+            .background(Color.letters.opacity(0.065), in: RoundedRectangle(cornerRadius: 5))
             .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.line))
     }
 }

@@ -45,7 +45,7 @@ struct BindingOverlay: View {
                     }
                 }
                 .position(x:keyRect.midX, y:keyRect.midY).allowsHitTesting(false)
-            RoundedRectangle(cornerRadius:3).fill(Color(white:0.16))
+            RoundedRectangle(cornerRadius:3).fill(Color.surface)
                 .frame(width:18,height:18).rotationEffect(.degrees(45))
                 .position(x:layout.onRight ? sheet.minX + 2 : sheet.maxX - 2,y:keyRect.midY)
             VStack(spacing:0) {
@@ -61,7 +61,7 @@ struct BindingOverlay: View {
                         }
                     }
                 }.padding(.horizontal,11).frame(height:36)
-                    .background(.black.opacity(0.30),in:RoundedRectangle(cornerRadius:10))
+                    .background(Color.ink,in:RoundedRectangle(cornerRadius:10))
                     .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(Color.jade.opacity(0.35)))
                     .padding(.horizontal,14)
                 if model.pickerKey != nil {
@@ -71,9 +71,9 @@ struct BindingOverlay: View {
                 shortcuts
             }
             .frame(width:sheet.width,height:sheet.height)
-            .background(Color(red:0.12,green:0.13,blue:0.15),in:RoundedRectangle(cornerRadius:19))
-            .overlay(RoundedRectangle(cornerRadius:19).strokeBorder(.white.opacity(0.19)))
-            .shadow(color:.black.opacity(0.46),radius:18,y:10)
+            .background(Color.surface,in:RoundedRectangle(cornerRadius:19))
+            .overlay(RoundedRectangle(cornerRadius:19).strokeBorder(Color.letters.opacity(0.19)))
+            .shadow(color:Color.black.opacity(0.24),radius:18,y:10)
             .position(x:sheet.midX, y:sheet.midY)
         }
     }
@@ -160,7 +160,7 @@ private struct PickerAppRow: View {
                 if bound { Image(systemName:"checkmark").foregroundStyle(Color.jade) }
                 else if selected { Image(systemName:"return").foregroundStyle(Color.muted) }
             }.lineLimit(1).padding(.horizontal,10).frame(height:45)
-                .background(selected ? Color.jade.opacity(0.13) : .white.opacity(hovering ? 0.075 : 0),
+                .background(selected ? Color.jade.opacity(0.13) : Color.letters.opacity(hovering ? 0.075 : 0),
                             in:RoundedRectangle(cornerRadius:10))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).help(item.subtitle).onHover { hovering = $0 }

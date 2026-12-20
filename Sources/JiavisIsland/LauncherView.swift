@@ -44,7 +44,7 @@ struct LauncherView: View {
                     .onChange(of:model.pickerKey) { _ in model.focusPicker() }
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Color.letters)
         .background {
             ZStack {
                 Color.ink
@@ -54,22 +54,22 @@ struct LauncherView: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(.white.opacity(0.19), lineWidth: 1))
-        .environment(\.colorScheme, .dark).tint(.jade)
+        .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(Color.letters.opacity(0.19), lineWidth: 1))
+        .tint(.jade)
     }
 
     private var header: some View {
         ZStack {
             HStack(spacing: 10) {
-                Mark(size: 25)
+                Mascot(book:model.artwork, size:30)
                 Text("jiavis-island").font(.system(size: 17, weight: .semibold, design: .rounded))
                 Spacer()
                 if !model.searching {
                     Button { model.editing.toggle(); model.message = "" } label: {
                         Label(model.editing ? "完成" : "编辑", systemImage: model.editing ? "checkmark" : "slider.horizontal.3")
                             .font(.system(size: 13, weight: .medium)).padding(.horizontal, 13).frame(height: 32)
-                            .foregroundStyle(model.editing ? Color.ink : Color.white.opacity(0.9))
-                            .background(model.editing ? Color.jade : .white.opacity(0.075), in: Capsule())
+                            .foregroundStyle(model.editing ? Color.ink : Color.letters.opacity(0.9))
+                            .background(model.editing ? Color.jade : Color.letters.opacity(0.075), in: Capsule())
                     }.buttonStyle(.plain)
                 }
                 IconButton("gearshape", "设置", size: 31) { model.hide(); model.onSettings() }
@@ -84,8 +84,8 @@ struct LauncherView: View {
                     KeyHint("空格")
                 }
             }.padding(.horizontal, 14).frame(minWidth: 228, idealWidth: 292, maxWidth: 310, minHeight: 40)
-                .foregroundStyle(model.searching ? Color.white : Color.muted)
-                .background(.black.opacity(0.27), in: Capsule())
+                .foregroundStyle(model.searching ? Color.letters : Color.muted)
+                .background(Color.adaptive(0xFFFFFF,0x0C0D11), in: Capsule())
                 .overlay(Capsule().stroke(model.searching ? .jade.opacity(0.7) : Color.line))
                 .contentShape(Capsule()).onTapGesture { if !model.searching { model.startSearch() } }
         }
@@ -107,7 +107,7 @@ struct LauncherView: View {
         HStack(spacing: 9) {
             if !model.message.isEmpty {
                 Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Color.amber)
-                Text(model.message).foregroundStyle(.white)
+                Text(model.message).foregroundStyle(Color.letters)
                 IconButton("xmark", "知道了") { model.message = "" }
             } else if model.searching {
                 KeyHint("↑ ↓"); Text("选择"); KeyHint("↩"); Text("打开")
@@ -115,11 +115,11 @@ struct LauncherView: View {
                 let direct = !model.editing && model.optionActions[key] != nil
                 KeyHint((direct ? "⌥ " : "") + (Keyboard.keys[key] ?? ""))
                 if !model.editing && model.optionActions[key] == .windows && model.bindings[key] == nil {
-                    Text(model.frontName.isEmpty ? "当前应用" : model.frontName).foregroundStyle(.white)
+                    Text(model.frontName.isEmpty ? "当前应用" : model.frontName).foregroundStyle(Color.letters)
                     if let count = model.windowCount { Text("当前桌面 \(count) 个窗口") }
                     Text("查看所有窗口")
                 } else if let item = model.bindings[key] {
-                    Text(item.title).foregroundStyle(.white)
+                    Text(item.title).foregroundStyle(Color.letters)
                     Text(item.subtitle).truncationMode(.middle)
                 } else { Text("点击选择应用、文件、文件夹或网页") }
             } else {
@@ -201,7 +201,7 @@ struct LauncherInput: NSViewRepresentable {
         input.drawsBackground = false
         input.focusRingType = .none
         input.font = .systemFont(ofSize: 15)
-        input.textColor = .white
+        input.textColor = .labelColor
         input.cell?.usesSingleLineMode = true
         input.setContentHuggingPriority(.defaultLow, for: .horizontal)
         input.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -338,20 +338,20 @@ private struct KeyCap: View {
 
     private var cap: some View {
         ZStack {
-            shape.fill(Color.black.opacity(0.33)).offset(y: 2)
-            shape.fill(item == nil ? Color(white: 0.115) : Color(white: 0.16))
-            shape.fill(LinearGradient(colors: [Color.white.opacity(0.045), .clear], startPoint: .top, endPoint: .bottom))
+            shape.fill(Color.letters.opacity(0.08)).offset(y: 2)
+            shape.fill(item == nil ? Color.adaptive(0xEDF0F5,0x1B1C23) : Color.adaptive(0xFFFFFF,0x282A33))
+            shape.fill(LinearGradient(colors: [Color.letters.opacity(0.045), .clear], startPoint: .top, endPoint: .bottom))
             shape.fill(Color.jade.opacity(emphasis ? 0.11 : 0))
-            shape.strokeBorder(emphasis ? Color.jade.opacity(0.85) : .white.opacity(item == nil ? 0.07 : 0.15))
+            shape.strokeBorder(emphasis ? Color.jade.opacity(0.85) : Color.letters.opacity(item == nil ? 0.07 : 0.15))
             if let item {
                 VStack(spacing: 1) {
                     TargetIcon(target: item, size: side * 0.63)
                     Text(compactTitle(item)).font(.system(size: min(11, side * 0.155), weight: .medium))
                         .minimumScaleFactor(0.88)
-                        .lineLimit(1).truncationMode(.tail).padding(.horizontal, 5).foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(1).truncationMode(.tail).padding(.horizontal, 5).foregroundStyle(Color.letters.opacity(0.85))
                 }.offset(y: 4)
                 Text(label).font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundStyle(emphasis ? Color.jade : Color.white.opacity(0.77))
+                    .foregroundStyle(emphasis ? Color.jade : Color.letters.opacity(0.77))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(.top, 6).padding(.leading, 8)
                 if editing {
@@ -363,7 +363,7 @@ private struct KeyCap: View {
                     Image(systemName:"macwindow.on.rectangle")
                         .font(.system(size:side * 0.37,weight:.medium)).foregroundStyle(Color.jade)
                     Text("应用窗口").font(.system(size:min(11,side * 0.155), weight:.medium))
-                        .foregroundStyle(Color.white.opacity(0.85))
+                        .foregroundStyle(Color.letters.opacity(0.85))
                 }.offset(y:7)
                 HStack {
                     Text(label).font(.system(size:12, weight:.bold, design:.rounded))
@@ -377,7 +377,7 @@ private struct KeyCap: View {
                     .frame(maxHeight:.infinity,alignment:.top)
             } else {
                 Text(label).font(.system(size: 19, weight: .semibold, design: .rounded))
-                    .foregroundStyle(emphasis ? Color.jade : Color.white.opacity(0.43))
+                    .foregroundStyle(emphasis ? Color.jade : Color.letters.opacity(0.43))
                 if emphasis || editing {
                     Image(systemName: "plus").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.jade)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(8)

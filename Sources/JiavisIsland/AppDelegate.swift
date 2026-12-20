@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var panel: IslandPanel!
     private var preferences: Preferences!
     private var activity: ActivityMonitor!
+    private var replies: PromptServer?
     private var status: NSStatusItem!
     private let menu = NSMenu()
 
@@ -18,12 +19,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model = IslandModel(library: library)
         home = FileManager.default.homeDirectoryForCurrentUser
         keys = HotKeys()
-        launcher = Launcher(library: library)
+        launcher = Launcher(library: library, artwork:model.artwork)
         super.init()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        NSApp.appearance = model.theme.appearance
         if let id = Bundle.main.bundleIdentifier, NSRunningApplication.runningApplications(withBundleIdentifier: id)
             .contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
             NSApp.terminate(nil)
@@ -68,7 +70,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             self.model.update(values, notices: notices)
             self.status.button?.toolTip = "jiavis-island · \(self.model.working) 进行中 · \(self.model.waiting) 待确认"
         }
-        preferences.sourcesChanged = { [weak self] sources in self?.activity.configure(sources) }
+        preferences.sourcesChanged = { [weak self] sources in
+            self?.model.closeDetail()
+            self?.activity.configure(sources)
+        }
+        model.inspect = { [weak self] id,limit,receive in self?.activity.inspect(id,limit:limit,receive:receive) }
+        let server = PromptServer(root:model.library.root,helper:preferences.installer.executable,
+            received:{ [weak model] in model?.accept($0) },finished:{ [weak model] in model?.finish($0) })
+        replies = server
+        model.reply = { [weak server] decision,done in server?.respond(decision,completion:done) }
+        model.canSaveRule = { [weak self] in self?.preferences.canAddRule == true }
+        model.saveRule = { [weak self] rule in self?.preferences.remember(rule) }
+        model.channelAvailable = server.start()
         activity.start()
         launcher.indexApplications()
         if model.library.hasLoadError { showError(ShortcutError.corruptData) }
@@ -127,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        replies?.stop()
         activity?.stop()
         keys.stop()
         launcher.hide()
@@ -140,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                                 withCompletionHandler handler: @escaping () -> Void) {
         let id = response.notification.request.content.userInfo["session"] as? String
         DispatchQueue.main.async {
-            if let item = self.model.sessions.first(where: { $0.id == id }) { self.model.jump(item) }
+            if let item = self.model.activity.first(where: { $0.id == id }) { self.model.notice(item) }
             else { self.panel.expand(.activity, locked: true) }
             handler()
         }

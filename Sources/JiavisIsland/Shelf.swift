@@ -6,7 +6,8 @@ struct ShelfList: View {
     @ObservedObject var model: IslandModel
     var body: some View {
         VStack(spacing: 0) {
-            if model.shelf.isEmpty {
+            if model.showingHistory { RecentShelf(model:model) }
+            else if model.shelf.isEmpty {
                 Button { model.chooseFiles() } label: {
                     VStack(spacing: 12) {
                         Image(systemName: "tray.and.arrow.down").font(.system(size: 36, weight: .light)).foregroundStyle(Color.lavender)
@@ -26,25 +27,30 @@ struct ShelfList: View {
                 }
                 Divider().overlay(Color.line).padding(.horizontal, 20)
             }
-            HStack {
-                Text("仅保存引用，移除不影响原件")
-                Spacer()
-                if !model.shelf.isEmpty {
-                    Button("清空未固定项") {
-                        let alert = NSAlert()
-                        alert.messageText = "移除所有未固定的引用？"
-                        alert.informativeText = "原文件会保留在当前位置。"
-                        alert.addButton(withTitle: "移除")
-                        alert.addButton(withTitle: "取消")
-                        model.busy = true
-                        activate()
-                        if alert.runModal() == .alertFirstButtonReturn {
-                            model.changeShelf { try model.library.update(model.shelf.filter(\.pinned)) }
-                        }
-                        model.busy = false
-                    }.buttonStyle(.plain).disabled(model.shelf.allSatisfy(\.pinned))
-                }
-            }.font(.system(size: 12)).foregroundStyle(Color.muted).padding(.horizontal, 22).frame(height: 45)
+            if !model.showingHistory {
+                HStack(spacing:10) {
+                    Button { model.openHistory() } label: {
+                        Label("历史暂存",systemImage:"clock.arrow.circlepath").foregroundStyle(Color.lavender)
+                    }.buttonStyle(.plain)
+                    Text("移除引用不影响原件")
+                    Spacer()
+                    if !model.shelf.isEmpty {
+                        Button("清空未固定项") {
+                            let alert = NSAlert()
+                            alert.messageText = "移除所有未固定的引用？"
+                            alert.informativeText = "原文件会保留在当前位置。"
+                            alert.addButton(withTitle: "移除")
+                            alert.addButton(withTitle: "取消")
+                            model.busy = true
+                            activate()
+                            if alert.runModal() == .alertFirstButtonReturn {
+                                model.changeShelf { try model.library.update(model.shelf.filter(\.pinned)) }
+                            }
+                            model.busy = false
+                        }.buttonStyle(.plain).disabled(model.shelf.allSatisfy(\.pinned))
+                    }
+                }.font(.system(size: 12)).foregroundStyle(Color.muted).padding(.horizontal, 22).frame(height: 45)
+            }
         }
     }
 }
@@ -91,7 +97,7 @@ private struct ShelfRow: View {
                        selected: item.pinned, tint: .lavender) { model.pin(item) }
             IconButton("xmark", "移除引用") { model.remove(item) }
         }.padding(.horizontal, 10).frame(height: 55)
-            .background(.white.opacity(hover ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 12))
+            .background(Color.letters.opacity(hover ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 12))
             .onHover { hover = $0 }
     }
 }
