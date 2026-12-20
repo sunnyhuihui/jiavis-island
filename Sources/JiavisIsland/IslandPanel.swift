@@ -1,6 +1,10 @@
 import AppKit
 import SwiftUI
 
+private final class WorkbenchWindow: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
 final class IslandPanel {
     private let panel: NSPanel
     let model: IslandModel
@@ -13,7 +17,7 @@ final class IslandPanel {
 
     init(_ model: IslandModel) {
         self.model = model
-        panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel = WorkbenchWindow(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.title = "jiavis-island · 刘海工作台"
         panel.hasShadow = true
         panel.backgroundColor = .clear
@@ -24,7 +28,6 @@ final class IslandPanel {
         panel.isReleasedWhenClosed = false
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        panel.appearance = NSAppearance(named: .darkAqua)
         let host = IslandHost(rootView: IslandView(model: model))
         host.sizingOptions = []
         host.wantsLayer = true
@@ -56,6 +59,7 @@ final class IslandPanel {
         let height = max(25, screen.safeAreaInsets.top)
         if model.cutout != padding { model.cutout = padding }
         if model.top != height { model.top = height }
+        model.availableHeight = max(300,screen.frame.height - 12)
         let center = (left + right) / 2
         let frame = NSRect(x: round(center - model.width / 2), y: screen.frame.maxY - model.height,
                            width: model.width, height: model.height)
@@ -90,7 +94,7 @@ final class IslandPanel {
         collapseTask?.cancel()
         hoverTask?.cancel()
         if inside {
-            guard model.hover, !model.expanded else { return }
+            guard model.hover, model.toast == nil, !model.expanded else { return }
             let task = DispatchWorkItem { [weak self] in
                 guard let self, self.panel.frame.contains(NSEvent.mouseLocation), !self.model.expanded else { return }
                 let side = NSEvent.mouseLocation.x > self.panel.frame.midX + self.model.cutout / 2
@@ -131,6 +135,8 @@ final class IslandPanel {
         collapseTask?.cancel()
         model.locked = false
         model.expanded = false
+        model.closeHistory()
+        model.closeDetail()
         model.introduction = nil
         model.toast = nil
         model.error = nil

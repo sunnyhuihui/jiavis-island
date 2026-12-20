@@ -41,7 +41,11 @@ public struct HookInstaller {
         let command = "if [ -x \(quoted) ]; then \(quoted) hook \(client.rawValue) \(event); fi # jiavis-island:v1"
         if client == .copilot { return ["type":"command", "command":command, "timeoutSec":5] }
         if client == .cursor { return ["command": command] }
-        return ["hooks":[["type":"command", "command":command]]]
+        var hook: Object = ["type":"command","command":command]
+        if event == "PermissionRequest" || (client == .claude && event == "PreToolUse") {
+            hook["timeout"] = 100
+        }
+        return ["hooks":[hook]]
     }
 
     private func ours(_ command: Object) -> Bool {

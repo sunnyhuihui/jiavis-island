@@ -10,3 +10,8 @@ if command -v node >/dev/null; then
 else
     echo 'OpenCode adapter checks require Node.js. Skipped.' >&2
 fi
+if command -v python3 >/dev/null; then
+    python3 -B Tests/model_adapter.py "$bin/jiavis"
+else
+    echo 'Model adapter checks require Python 3. Skipped.' >&2
+fi

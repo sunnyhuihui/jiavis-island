@@ -4,9 +4,11 @@
 
 **macOS 13+ · Apple Silicon 与 Intel · Swift / AppKit / SwiftUI · [MIT](LICENSE)**
 
-在 Mac 屏幕顶部查看多个 Agent 的任务进度，把待用的文件拖到刘海里，轻按或按住 **⌥ Option** 打开键盘启动器。按 **⌥1** 直达备忘录，再按一次即可隐藏。没有刘海的显示器也能用。无需注册，无后台服务器。
+在 Mac 屏幕顶部看 Agent 的进度、回答提问，把待用的文件拖进暂存区。按 **⌥1** 打开备忘录，再按一次隐藏它。没有刘海的显示器也能用，无需注册。
 
-[安装](#安装) · [查看会话](#查看会话) · [快速启动](#快速启动) · [接入指南](docs/integrations.md) · [隐私和卸载](docs/privacy.md)
+<p align="center"><img src="docs/images/notch.png" alt="工作中的 Jarvis 和小伙伴，橙色数字表示有一条请求等待处理" width="540"></p>
+
+[安装](#安装) · [查看会话](#查看会话) · [审批与回复](#审批与回复) · [暂存与历史](#暂存与历史) · [更换头像](#更换头像) · [快速启动](#快速启动) · [接入指南](docs/integrations.md) · [隐私和卸载](docs/privacy.md)
 
 ## 安装
 
@@ -26,15 +28,48 @@ make install
 
 <p>
   <img src="docs/images/activity.png" alt="会话状态、已用时间和套餐剩余额度" width="46%">
-  <img src="docs/images/shelf.png" alt="暂存区的文档、网页和文件夹" width="46%">
+  <img src="docs/images/detail.png" alt="展开会话，查看本轮公开对话和工具调用" width="46%">
 </p>
 
-悬停或单击刘海左侧查看会话，点击图钉固定面板。待确认排在前面，可筛选进行中和待确认的任务。点击 Codex 会话尝试跳回对应线程，右键可复制 ID 或定位项目。工作台可以在完成、等待确认和出错时给出刘海提示、声音或系统通知。
+悬停或单击刘海左侧查看会话，点击图钉固定面板。待确认排在前面，可筛选进行中和待确认的任务。点一行展开公开对话、工具调用和结果状态，默认跟随最新消息。点右上角箭头尝试跳回 Codex 线程、唤起 WorkBuddy 或打开项目目录。右键可复制 ID 或定位项目。工作台可以在完成、等待确认和出错时给出刘海提示、声音或系统通知。
 
 - **处理时长**从本轮开始计算。进行中和等待确认按秒刷新，结束后保留用时。缺少起点时显示「至少」或最近更新时间。计时不会触发日志扫描。
 - **剩余额度**使用最近有效的 Codex 套餐窗口快照。已用 66% 时显示剩余 34%，进度条同步缩短。低于或等于 25% 时显示黄色，低于或等于 10% 时显示红色。重置时间已过就隐藏旧窗口。
 - **上下文 token**可将鼠标悬停在有数据的 Codex 会话上查看，也可右键查看。按该会话的上下文窗口减去最近一次占用估算，和套餐余额分开显示。客户端没有提供套餐剩余 token 总数。
-- **文件暂存**支持拖入文件、文件夹和网页，最多保存 100 条引用。可置顶、预览普通文件、复制、拖出和绑定到键位。移除暂存项不会删除原件或解除已有绑定。外接盘离线或文件被移走时，请先检查原件。
+
+## 审批与回复
+
+<p>
+  <img src="docs/images/approval.png" alt="先看文件改动，再拒绝或允许一次" width="46%">
+  <img src="docs/images/question.png" alt="Claude Code 的单选提问与自定义回答" width="46%">
+</p>
+
+在「设置 → 接入 Agent → 客户端 Hook」为 **Codex** 或 **Claude Code** 点「接入」。确认后启用本机回复，原配置会先备份，其他 Hook 保留。Codex 还需要在 `/hooks` 中审阅并信任。已有接入可以直接打开「在刘海确认与回复」。
+
+- **待确认**会优先显示。点「去处理」查看命令、文档路径或代码改动，选择拒绝并填写原因、允许一次，或交回原客户端。
+- **Claude Code 提问**支持单选、多选、连续多个问题和自由回答。没有客户端回传通道时仅提供提醒与跳转。
+- **以后允许**只对同一项目、路径和内容完全相同的 Claude Code 普通文档读取开放，需再次确认。不会自动放行命令、写入或删除。
+
+回复默认关闭。主动开启后，单次请求最多等待 85 秒。超时、离线或启用隐私模式时，决定权交回原客户端。详细限制见[接入指南](docs/integrations.md)。
+
+## 暂存与历史
+
+<p>
+  <img src="docs/images/shelf.png" alt="暂存区的文档、网页和文件夹" width="46%">
+  <img src="docs/images/history.png" alt="可搜索和重新暂存的最近 30 天历史地址" width="46%">
+</p>
+
+将文件、文件夹或网页拖到刘海右侧。暂存区最多保留 100 项，支持置顶、普通文件预览、复制、拖出和绑定键位。移除引用不会删除原件，也不会解除已有绑定。
+
+点底部的「历史暂存」按名称、路径或网址查找最近 **30 天** 的引用，点击还原箭头放回暂存区。历史仅保存地址和时间，按地址去重。已失效的本地路径不展示，网页不会被后台访问。可逐项忘记或清空历史。
+
+## 更换头像
+
+<p align="center"><img src="docs/images/appearance.png" alt="外观、头像显示方式、自定义上传与恢复默认" width="550"></p>
+
+「设置 → 外观与图标」可切换跟随系统、浅色、深色。刘海可按活动量切换头像，也能固定单人、双人或优先显示活跃 Agent 图标。默认的 Jarvis 和小伙伴在工作时眨眼、等待时轻跳，系统减弱动态效果或低电量模式下停止动画。
+
+选择 Jarvis、小伙伴或某个 Agent，再点「选择图片…」即可单独换图。支持 PNG、JPEG、HEIC、WebP、GIF 首帧，最大 16 MB。仅在本机保存最长边 256 像素的图像副本，可随时恢复默认。
 
 ## 快速启动
 
@@ -74,21 +109,23 @@ make install
 | 本地会话 | Codex Desktop / CLI | 标题、阶段、计时、额度和会话跳转 |
 | 本地会话 | Claude Code | 主会话、独立子任务与工具阶段 |
 | 本地会话 | WorkBuddy | 读取本地会话日志和只读 SQLite 元数据，合并最新状态 |
-| 客户端 Hook | Codex、Claude Code | 补充权限提醒，Claude Code 支持限定文档的读取规则 |
+| 本地会话 | Gemini CLI | 本地 JSONL、旧版 JSON 会话的消息和工具状态 |
+| 客户端 Hook | Codex、Claude Code | 权限审批，Claude Code 另支持提问与文档读取规则 |
 | 客户端 Hook | Gemini CLI、Cursor、CodeBuddy、GitHub Copilot CLI | 按各客户端支持的事件报告提交、工具阶段及结束 |
+| 模型接入 | DeepSeek、Hugging Face、Gemini | 导出 Python 适配器，包裹已有 SDK 调用。默认只报状态，可显式传入消息、发起提问 |
 | 插件与脚本 | OpenCode V2 / V1 | 按客户端版本安装本地事件插件 |
-| 插件与脚本 | 其他工作流 | 用内置 `jiavis emit` 命令报告状态 |
+| 插件与脚本 | 其他工作流 | 内置 `jiavis run / emit / step / ask`，可跟踪命令、报告进度和提问 |
 
-三种本地来源可独立开关和更改目录。列表展示最近 24 小时内的活动，超过 15 分钟未更新的活跃会话降为空闲。已完成表示客户端报告本轮结束，测试和部署结果请回到原工具核对。
+四种本地来源可独立开关和更改目录。列表展示最近 24 小时内的活动，超过 15 分钟未更新的活跃会话降为空闲。已完成表示客户端报告本轮结束，测试和部署结果请回到原工具核对。
 
-Hook 需要单独确认，写入前会备份已有配置。**自动确认默认关闭**，仅 Claude Code 指定项目中指定文档的 `Read` 请求可按规则放行，路径、大小和 SHA-256 等均需匹配。退出界面后已安装的 Hook 仍可运行。详见[接入和故障排查](docs/integrations.md)与[数据、权限和卸载](docs/privacy.md)。
+模型接入不读取网页对话或账户凭据，需在自己的程序中调用适配器。**自动确认默认关闭**，仅 Claude Code 指定项目中指定文档的 `Read` 请求可按规则放行，路径、大小和 SHA-256 等均需匹配。退出界面后已安装的 Hook 仍可运行。详见[接入和故障排查](docs/integrations.md)与[数据、权限和卸载](docs/privacy.md)。
 
 ## 开发与验证
 
-应用无第三方 Swift 包依赖。完整测试需 macOS 图形会话和 Node.js。
+应用无第三方 Swift 包依赖。完整测试需 macOS 图形会话、Node.js 和 Python 3。
 
 ```sh
-make test                         # 核心逻辑、命令行、AppKit 及 OpenCode 适配器
+make test                         # 核心逻辑、命令行、AppKit、OpenCode 和模型适配器
 make build                        # 当前架构的应用，输出到 dist/
 UNIVERSAL=1 make build            # 同时构建 arm64 和 x86_64
 make previews                     # 用示例数据生成文档图片
@@ -101,4 +138,4 @@ make release                      # 测试并输出通用应用、DMG、ZIP、�
 
 欢迎提交最小复现和脱敏事件样例。请勿上传原始会话、配置备份、账号信息或含私人路径的截图。提交前运行 `make test`，发布前参考[验收和发布](docs/release.md)。
 
-交互参考 [Vibe Island](https://vibeisland.app/) 与浮引启动器。本项目独立实现，与参考产品及各 Agent 厂商无隶属关系。应用图标和商标归各自权利人所有。
+交互参考 [Vibe Island](https://vibeisland.app/)、浮引启动器与 [Peeko](https://usepeeko.app/)。Jarvis 和小伙伴由原生绘图代码绘制。Agent 图标来自 [Lobe Icons](https://github.com/lobehub/lobe-icons)，见[图标许可](Resources/AgentIcons/LICENSE.txt)。本项目与上述产品及各 Agent 厂商无隶属关系。各产品商标归相应权利人所有。

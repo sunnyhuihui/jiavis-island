@@ -8,6 +8,16 @@ enum Tab: String, CaseIterable { case activity = "会话", shelf = "暂存区" }
 final class IslandModel: ObservableObject {
     let library: Library
     let preview = QuickPreview()
+    let artwork: Artwork
+    @Published var theme: IslandTheme {
+        didSet { defaults.set(theme.rawValue, forKey:"theme"); NSApp.appearance = theme.appearance }
+    }
+    @Published var mascotStyle: MascotStyle { didSet { defaults.set(mascotStyle.rawValue,forKey:"mascotStyle") } }
+    @Published var animate: Bool { didSet { defaults.set(animate,forKey:"animate") } }
+    @Published var showingHistory = false
+    @Published var recent: [ShelfReference] = []
+    @Published var loadingHistory = false
+    var historyGeneration = 0
     private let defaults: UserDefaults
     private var toastTask: DispatchWorkItem?
     @Published var onlyLive = false
@@ -16,7 +26,32 @@ final class IslandModel: ObservableObject {
     @Published var locked = false
     @Published var top: CGFloat = 32
     @Published var cutout: CGFloat = 190
-    @Published var tab: Tab = .activity
+    @Published var tab: Tab = .activity {
+        didSet {
+            if tab != .shelf { closeHistory() }
+            if tab != .activity { closeDetail() }
+        }
+    }
+    @Published var selected: AgentSession?
+    @Published var transcript: [SessionStep] = []
+    @Published var detailLimit = 40
+    @Published var reading = false
+    @Published var pending: [AgentRequest] = []
+    @Published var interactive: Bool {
+        didSet {
+            defaults.set(interactive,forKey:"interactive")
+            if !interactive { handoffAll() }
+        }
+    }
+    var channelAvailable = false
+    var availableHeight: CGFloat = 600
+    var inspect: (String?,Int,@escaping ([SessionStep]) -> Void) -> Void = { _,_,callback in callback([]) }
+    var reply: (AgentDecision,@escaping (Bool) -> Void) -> Void = { _,callback in callback(false) }
+    var saveRule: (ReadRule) -> Void = { _ in }
+    var canSaveRule: () -> Bool = { false }
+    var ephemeral: [String:[SessionStep]] = [:]
+    var detailGeneration = 0
+    private var lastPruned = Date()
     @Published var sessions: [AgentSession] = []
     @Published var shelf: [ShelfItem]
     @Published var toast: AgentSession?
@@ -24,7 +59,16 @@ final class IslandModel: ObservableObject {
     @Published var banners: Bool { didSet { defaults.set(banners, forKey: "banners") } }
     @Published var sound: Bool { didSet { defaults.set(sound, forKey: "sound") } }
     @Published var hover: Bool { didSet { defaults.set(hover, forKey: "hover") } }
-    @Published var hideProjects: Bool { didSet { defaults.set(hideProjects, forKey: "hideProjects") } }
+    @Published var hideProjects: Bool {
+        didSet {
+            defaults.set(hideProjects,forKey:"hideProjects")
+            if hideProjects {
+                handoffAll()
+                closeDetail()
+                ephemeral.removeAll()
+            }
+        }
+    }
     @Published var showQuota: Bool { didSet { defaults.set(showQuota, forKey: "showQuota") } }
     @Published var hideIdle: Bool { didSet { defaults.set(hideIdle, forKey: "hideIdle") } }
     @Published var screenChoice: String { didSet { defaults.set(screenChoice, forKey: "screen"); resize() } }
@@ -40,9 +84,14 @@ final class IslandModel: ObservableObject {
 
     init(library: Library, defaults: UserDefaults = .standard) {
         self.library = library
+        artwork = Artwork(root:library.root)
+        theme = defaults.string(forKey:"theme").flatMap(IslandTheme.init(rawValue:)) ?? .system
+        mascotStyle = defaults.string(forKey:"mascotStyle").flatMap(MascotStyle.init(rawValue:)) ?? .automatic
+        animate = defaults.object(forKey:"animate") as? Bool ?? true
         self.defaults = defaults
         shelf = library.shelf
         defaults.register(defaults: ["banners":true, "hover":true, "showQuota":true])
+        interactive = defaults.bool(forKey:"interactive")
         banners = defaults.bool(forKey: "banners")
         sound = defaults.bool(forKey: "sound")
         hover = defaults.bool(forKey: "hover")
@@ -53,25 +102,56 @@ final class IslandModel: ObservableObject {
         screenChoice = defaults.string(forKey: "screen") ?? "auto"
     }
 
+    var activity: [AgentSession] {
+        guard !pending.isEmpty else { return sessions }
+        var ids = Set<String>()
+        var priority = [AgentSession]()
+        for request in pending where ids.insert(request.session.id).inserted {
+            var item = sessions.first(where:{ $0.id == request.session.id }) ?? request.session
+            item.state = .waiting
+            item.updatedAt = request.session.updatedAt
+            item.detail = request.label
+            priority.append(item)
+        }
+        return priority + sessions.filter { !ids.contains($0.id) }
+    }
     var visible: [AgentSession] {
-        sessions.filter { session in
+        activity.filter { session in
             if onlyLive { return session.state == .working || session.state == .waiting }
             return !(hideIdle && session.state == .idle)
         }
     }
-    var working: Int { sessions.filter { $0.state == .working }.count }
-    var waiting: Int { sessions.filter { $0.state == .waiting }.count }
+    var working: Int { activity.filter { $0.state == .working }.count }
+    var waiting: Int { activity.filter { $0.state == .waiting }.count }
     var quotas: [Quota] {
         guard showQuota else { return [] }
         return sessions.filter { $0.provider == "Codex" && !$0.quota.isEmpty }
             .max(by: { $0.quota[0].sampledAt < $1.quota[0].sampledAt })?.quota ?? []
     }
 
-    var width: CGFloat { expanded || toast != nil || introduction != nil ? 448 : cutout + 110 }
-    var height: CGFloat { expanded ? top + 355 : (toast == nil && introduction == nil ? top : top + 58) }
+    var width: CGFloat { expanded || toast != nil || introduction != nil ? 476 : cutout + 172 }
+    var height: CGFloat { expanded ? min(availableHeight,top + (selected == nil ? 370 : 510)) : (toast == nil && introduction == nil ? top : top + 58) }
 
     func update(_ values: [AgentSession], notices: [AgentSession]) {
         if values != sessions { sessions = values }
+        let now = Date()
+        if now.timeIntervalSince(lastPruned) > 3600 {
+            lastPruned = now
+            try? library.pruneHistory(now:now)
+            if showingHistory { recent.removeAll { now.timeIntervalSince($0.date) >= ShelfReference.lifetime } }
+        }
+        if !ephemeral.isEmpty {
+            ephemeral = ephemeral.filter { now.timeIntervalSince($0.value.last?.date ?? .distantPast) < 86400 }
+        }
+        if let selected, !activity.contains(where:{ $0.id == selected.id }) { closeDetail() }
+        if let toast, toast.state == .waiting, !activity.contains(where:{ $0.id == toast.id && $0.state == .waiting }) {
+            self.toast = nil
+            resize()
+        }
+        notify(notices.filter { item in !pending.contains(where:{ $0.session.id == item.id }) })
+    }
+
+    func notify(_ notices: [AgentSession]) {
         guard let item = notices.first else { return }
         if sound { NSSound(named: "Pop")?.play() }
         if banners && !expanded {
@@ -81,7 +161,7 @@ final class IslandModel: ObservableObject {
             toastTask?.cancel()
             let task = DispatchWorkItem { [weak self] in self?.toast = nil; self?.resize() }
             toastTask = task
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: task)
+            DispatchQueue.main.asyncAfter(deadline: .now() + (item.state == .waiting ? 12 : 4), execute: task)
         }
         if systemAlerts {
             for event in notices.prefix(5) {
@@ -115,6 +195,14 @@ final class IslandModel: ObservableObject {
             close()
             return
         }
+        if item.provider == "WorkBuddy",
+           let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.tencent.workbuddy.mac") {
+            NSWorkspace.shared.openApplication(at:app,configuration:.init()) { [weak self] _, error in
+                if error != nil { self?.report("无法打开 WorkBuddy") }
+                else { self?.close() }
+            }
+            return
+        }
         guard let path = item.cwd, path.hasPrefix("/") else { report("没有可打开的项目路径"); return }
         let url = URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath()
         guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]),
@@ -131,7 +219,12 @@ final class IslandModel: ObservableObject {
     }
 
     func changeShelf(_ body: () throws -> Void) {
-        do { try body(); shelf = library.shelf }
+        do {
+            try body()
+            shelf = library.shelf
+            if showingHistory { closeHistory() }
+            if library.historyError { report("暂存成功，历史未能更新") }
+        }
         catch { report(error.localizedDescription) }
     }
 

@@ -5,14 +5,19 @@ import IslandCore
 struct IslandShape: Shape {
     var radius: CGFloat
     func path(in r: CGRect) -> Path {
-        let bottom = min(radius, r.height * 0.65)
+        let ear: CGFloat = 10
+        let bottom = min(radius, r.height * 0.54)
+        let right = r.width - ear
         var p = Path()
-        p.move(to: .zero)
-        p.addLine(to: CGPoint(x: r.width, y: 0))
-        p.addLine(to: CGPoint(x: r.width, y: r.height - bottom))
-        p.addQuadCurve(to: CGPoint(x: r.width - bottom, y: r.height), control: CGPoint(x: r.width, y: r.height))
-        p.addLine(to: CGPoint(x: bottom, y: r.height))
-        p.addQuadCurve(to: CGPoint(x: 0, y: r.height - bottom), control: CGPoint(x: 0, y: r.height))
+        p.move(to:.zero)
+        p.addLine(to:CGPoint(x:r.width,y:0))
+        p.addQuadCurve(to:CGPoint(x:right,y:ear),control:CGPoint(x:right,y:0))
+        p.addLine(to:CGPoint(x:right,y:r.height-bottom))
+        p.addQuadCurve(to:CGPoint(x:right-bottom,y:r.height),control:CGPoint(x:right,y:r.height))
+        p.addLine(to:CGPoint(x:ear+bottom,y:r.height))
+        p.addQuadCurve(to:CGPoint(x:ear,y:r.height-bottom),control:CGPoint(x:ear,y:r.height))
+        p.addLine(to:CGPoint(x:ear,y:ear))
+        p.addQuadCurve(to:.zero,control:CGPoint(x:ear,y:0))
         p.closeSubpath()
         return p
     }
@@ -25,8 +30,10 @@ struct IslandView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            crown.frame(height: model.top)
-            if model.expanded {
+            crown.frame(height: model.top).background(Color.black).environment(\.colorScheme,.dark)
+            if model.expanded, let item = model.focused, !model.hideProjects {
+                SessionDetail(model:model,item:item).id(item.id)
+            } else if model.expanded {
                 HStack(spacing: 6) {
                     ForEach(Tab.allCases, id: \.self) { tab in
                         Button { model.tab = tab } label: {
@@ -39,8 +46,8 @@ struct IslandView: View {
                                         .monospacedDigit().foregroundStyle(model.tab == tab ? Color.jade : Color.muted)
                                 }
                             }.font(.system(size: 13, weight: .semibold)).padding(.horizontal, 11).frame(height: 30)
-                                .foregroundStyle(model.tab == tab ? Color.white : Color.muted)
-                                .background(model.tab == tab ? .white.opacity(0.105) : .clear, in: Capsule())
+                                .foregroundStyle(model.tab == tab ? Color.letters : Color.muted)
+                                .background(model.tab == tab ? Color.wash : .clear, in: Capsule())
                                 .contentShape(Capsule())
                         }.buttonStyle(.plain)
                     }
@@ -53,10 +60,10 @@ struct IslandView: View {
                         IconButton("plus", "添加文件或文件夹") { model.chooseFiles() }
                     }
                     IconButton("keyboard", "快速启动") { model.openLauncher() }
-                }.padding(.horizontal, 17).frame(height: 48)
+                }.padding(.horizontal, 24).frame(height: 48)
                 Divider().overlay(Color.line).padding(.horizontal, 20)
                 if model.tab == .activity { ActivityList(model: model) }
-                else { ShelfList(model: model) }
+                else { ShelfList(model: model).padding(.horizontal,9) }
             } else if let shortcut = model.introduction {
                 Button { model.openLauncher() } label: {
                     HStack(spacing: 10) {
@@ -69,13 +76,13 @@ struct IslandView: View {
                         .frame(height: 58).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             } else if let item = model.toast {
-                Button { model.jump(item) } label: {
+                Button { model.notice(item) } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: item.state.symbol).font(.system(size: 18)).foregroundStyle(item.state.color)
+                        ProviderLogo(book:model.artwork,provider:item.provider,size:30)
                         Text(item.provider).fontWeight(.semibold)
                         if !model.hideProjects { Text(item.project).foregroundStyle(Color.muted).truncationMode(.middle) }
                         Spacer()
-                        Text(item.state.label).foregroundStyle(item.state.color)
+                        Text(item.state == .waiting ? "去处理" : item.state.label).foregroundStyle(item.state.color)
                         Image(systemName: "arrow.up.right").foregroundStyle(Color.muted)
                     }.font(.system(size: 13)).lineLimit(1).padding(.horizontal, 22)
                         .frame(height: 58).contentShape(Rectangle())
@@ -83,10 +90,9 @@ struct IslandView: View {
             }
         }
         .frame(width: model.width, height: model.height, alignment: .top)
-        .background(LinearGradient(colors: [.black, model.expanded ? Color(white: 0.058) : .black],
-                                   startPoint: .top, endPoint: .bottom))
+        .background(Color.ink)
         .clipShape(shape)
-        .overlay(shape.stroke(dropping ? Color.jade : .white.opacity(model.expanded ? 0.15 : 0.06),
+        .overlay(shape.stroke(dropping ? Color.jade : Color.line,
                               lineWidth: dropping ? 3 : 1))
         .overlay(alignment: .bottom) {
             if let error = model.error, model.expanded {
@@ -103,26 +109,42 @@ struct IslandView: View {
             }
             return !providers.isEmpty
         }
-        .environment(\.colorScheme, .dark).foregroundStyle(.white).tint(.jade)
+        .foregroundStyle(Color.letters).tint(.jade)
+    }
+
+    private var otherRequest: AgentRequest? {
+        guard model.expanded, !model.hideProjects else { return nil }
+        return model.pending.first { $0.session.id != model.focused?.id }
     }
 
     private var crown: some View {
         HStack(spacing: 0) {
             Button {
-                if model.expanded && model.locked && model.tab == .activity { model.close() }
+                if let otherRequest { model.openSession(otherRequest.session) }
+                else if model.expanded && model.locked && model.tab == .activity { model.close() }
                 else { model.show(.activity, true) }
             } label: {
                 HStack(spacing: 5) {
                     if model.expanded {
-                        Mark(size: 18)
-                        Text("jiavis-island").font(.system(size: 12, weight: .semibold, design: .rounded))
-                    } else if model.waiting > 0 {
-                        Image(systemName: "hand.raised.fill").foregroundStyle(Color.amber)
-                        Text("\(model.waiting)").foregroundStyle(Color.amber)
-                    } else if model.working > 0 {
-                        Signal().frame(width: 17, height: 16)
-                        Text("\(model.working)").foregroundStyle(Color.jade)
-                    } else { Mark(size: 19) }
+                        if otherRequest != nil {
+                            Label("\(model.pending.count) 待确认",systemImage:"hand.raised.fill").foregroundStyle(Color.amber)
+                        } else {
+                            Text("jiavis-island").foregroundStyle(.white)
+                                .font(.system(size:12,weight:.semibold,design:.rounded))
+                        }
+                    } else {
+                        let active = model.working + model.waiting
+                        CrownFaces(model:model)
+                        if active > 0 {
+                            let n = model.waiting > 0 ? model.waiting : active
+                            Text(n > 99 ? "99+" : String(n))
+                                .font(.system(size:10,weight:.semibold,design:.rounded))
+                                .foregroundStyle(model.waiting > 0 ? .black : .white)
+                                .frame(minWidth:14,minHeight:14)
+                                .background(model.waiting > 0 ? Color.amber : .clear,in:Capsule())
+                                .minimumScaleFactor(0.7).frame(maxWidth:17)
+                        }
+                    }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
             }.buttonStyle(.plain).help("会话 · \(model.working) 进行中，\(model.waiting) 待确认")
             Color.clear.frame(width: model.cutout).contentShape(Rectangle()).onTapGesture {
@@ -132,7 +154,14 @@ struct IslandView: View {
                 HStack(spacing: 3) {
                     IconButton(model.locked ? "pin.fill" : "pin", model.locked ? "取消固定" : "固定面板",
                                selected: model.locked) { model.locked.toggle() }
-                    IconButton("gearshape", "设置") { model.openSettings() }
+                    Button { model.openSettings() } label: {
+                        Mascot(book:model.artwork,size:min(model.top-1,27),active:model.animate && model.working > 0,
+                               waiting:model.animate && model.waiting > 0)
+                            .overlay(alignment:.bottomTrailing) {
+                                Image(systemName:"gearshape.fill").font(.system(size:9)).foregroundStyle(.white)
+                                    .padding(1).background(.black,in:Circle())
+                            }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).help("设置").accessibilityLabel("设置")
                     IconButton("chevron.up", "收起") { model.close() }
                 }.frame(maxWidth: .infinity)
             } else {
@@ -146,43 +175,7 @@ struct IslandView: View {
                     }.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
                 }.buttonStyle(.plain).help("暂存区 · 拖文件到这里")
             }
-        }.font(.system(size: 12, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1)
-    }
-}
-
-/// The render server animates the meters without recalculating SwiftUI layout on every display frame.
-private struct Signal: NSViewRepresentable {
-    @Environment(\.accessibilityReduceMotion) private var still
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 17, height: 16))
-        view.wantsLayer = true
-        for i in 0..<4 {
-            let bar = CALayer()
-            bar.backgroundColor = NSColor(srgbRed: 0.39, green: 0.93, blue: 0.79, alpha: 1).cgColor
-            bar.bounds = CGRect(x: 0, y: 0, width: 2.5, height: [8,14,12,9][i])
-            bar.position = CGPoint(x: 1.5 + 4.5 * CGFloat(i), y: 8)
-            bar.cornerRadius = 1.25
-            view.layer?.addSublayer(bar)
-        }
-        return view
-    }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        for (i, bar) in (view.layer?.sublayers ?? []).enumerated() {
-            if still || ProcessInfo.processInfo.isLowPowerModeEnabled {
-                bar.removeAnimation(forKey: "pulse")
-            } else if bar.animation(forKey: "pulse") == nil {
-                let pulse = CABasicAnimation(keyPath: "transform.scale.y")
-                pulse.fromValue = 0.46
-                pulse.toValue = 1
-                pulse.duration = 0.49 + Double(i) * 0.06
-                pulse.beginTime = CACurrentMediaTime() + 0.14 * Double(i)
-                pulse.autoreverses = true
-                pulse.repeatCount = .infinity
-                pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                bar.add(pulse, forKey: "pulse")
-            }
-        }
+        }.padding(.horizontal,10).font(.system(size: 12, weight: .semibold, design: .rounded)).monospacedDigit().lineLimit(1)
     }
 }
 
@@ -201,9 +194,10 @@ private struct ActivityList: View {
                 ScrollView {
                     LazyVStack(spacing: 2) {
                         ForEach(model.visible) { item in
-                            SessionRow(item: item, privacy: model.hideProjects, showQuota: model.showQuota) { model.jump(item) }
+                            SessionRow(book:model.artwork, item:item, privacy:model.hideProjects, showQuota:model.showQuota,
+                                       open:{ model.openSession(item) }, jump:{ model.jump(item) })
                         }
-                    }.padding(.vertical, 6).padding(.horizontal, 10)
+                    }.padding(.vertical, 6).padding(.horizontal, 19)
                 }
             }
             Divider().overlay(Color.line).padding(.horizontal, 20)
@@ -245,7 +239,7 @@ private struct Meter: View {
                 }
             }.lineLimit(1).font(.system(size: 11)).monospacedDigit()
             GeometryReader { box in
-                Capsule().fill(.white.opacity(0.12))
+                Capsule().fill(Color.line)
                     .overlay(alignment: .leading) { Capsule().fill(color).frame(width: box.size.width * quota.remainingPercent / 100) }
             }.frame(height: 4)
         }.help("套餐窗口剩余比例。悬停在 Codex 会话上可查看上下文剩余 token。采样于 " + quota.sampledAt.formatted())
@@ -253,26 +247,17 @@ private struct Meter: View {
 }
 
 private struct SessionRow: View {
+    let book: Artwork
     let item: AgentSession
     let privacy: Bool
     let showQuota: Bool
+    let open: () -> Void
     let jump: () -> Void
     @State private var hover = false
-    private var badge: (String, Color) {
-        switch item.provider {
-        case "Codex": return ("chevron.left.forwardslash.chevron.right", .jade)
-        case "Claude Code": return ("sun.max.fill", Color(red: 1, green: 0.61, blue: 0.39))
-        case "WorkBuddy": return ("bolt.horizontal.circle.fill", .lavender)
-        case "Gemini CLI": return ("sparkle", .lavender)
-        case "Cursor": return ("cursorarrow", .white)
-        default: return ("terminal", .muted)
-        }
-    }
     var body: some View {
-        Button(action: jump) {
+        Button(action: open) {
             HStack(spacing: 12) {
-                Image(systemName: badge.0).font(.system(size: 16, weight: .semibold)).foregroundStyle(badge.1)
-                    .frame(width: 35, height: 35).background(badge.1.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
+                ProviderLogo(book:book,provider:item.provider,size:33)
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 6) {
                         Text(privacy ? item.provider : (item.title ?? item.project)).font(.system(size: 14, weight: .semibold))
@@ -294,16 +279,16 @@ private struct SessionRow: View {
                 Spacer(minLength: 4)
                 VStack(alignment: .trailing, spacing: 5) {
                     HStack(spacing: 4) {
-                        Image(systemName: hover ? "arrow.up.right" : item.state.symbol).font(.system(size: 10))
-                        Text(item.state.label).font(.system(size: 12, weight: .medium))
+                        Image(systemName: hover ? (privacy ? "arrow.up.right" : "chevron.right") : item.state.symbol).font(.system(size: 10))
+                        Text(item.state == .waiting ? "去处理" : item.state.label).font(.system(size: 12, weight: .medium))
                     }.foregroundStyle(item.state.color)
                     SessionClock(item: item)
                 }.layoutPriority(1)
             }.lineLimit(1).padding(.horizontal, 11).frame(height: 56)
-                .background(Color.white.opacity(hover ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 13))
+                .background((item.state == .waiting ? Color.amber : Color.letters).opacity(hover ? 0.12 : (item.state == .waiting ? 0.08 : 0)), in: RoundedRectangle(cornerRadius: 13))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { hover = $0 }
-        .help(privacy ? "返回会话或打开项目目录" : [item.title, item.cwd ?? item.provider, item.updatedAt.formatted()].compactMap { $0 }.joined(separator: " · "))
+        .help(privacy ? "返回会话或打开项目目录" : ["展开会话",item.title, item.cwd ?? item.provider, item.updatedAt.formatted()].compactMap { $0 }.joined(separator: " · "))
         .contextMenu {
             if showQuota, let count = item.contextRemaining {
                 Text("上下文剩余约 \(count.formatted()) tokens")
@@ -322,7 +307,7 @@ private struct SessionRow: View {
 }
 
 /// Only mounted when the activity list is visible. No timer requests a scan.
-private struct SessionClock: View {
+struct SessionClock: View {
     let item: AgentSession
     var body: some View {
         Group {

@@ -22,7 +22,7 @@ ditto -x -k "$stage/$name-universal.zip" "$stage/extracted"
 codesign --verify --strict --deep "$stage/extracted/jiavis-island.app"
 "$stage/extracted/jiavis-island.app/Contents/Helpers/jiavis" --help >/dev/null
 cp -R .github .gitignore Package.swift README.md LICENSE Makefile Resources Sources Tests docs integrations scripts "$stage/$name/"
-find "$stage/$name" -name .DS_Store -delete
+find "$stage/$name" \( -name .DS_Store -o -name '*.pyc' -o -name __pycache__ \) -delete
 ditto -c -k --norsrc --noextattr --keepParent "$stage/$name" "$stage/$name-source.zip"
 mv "$stage/$name"-{universal.dmg,universal.zip,source.zip} dist/
 cd dist

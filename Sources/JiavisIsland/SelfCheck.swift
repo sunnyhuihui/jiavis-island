@@ -6,7 +6,7 @@ import Carbon
 
 /// Exercises AppKit data transfer, keyboard registration, and the real file event callback in isolation.
 enum SelfCheck {
-    private static func wait(for test: () -> Bool, seconds: TimeInterval = 6) -> Bool {
+    static func wait(for test: () -> Bool, seconds: TimeInterval = 6) -> Bool {
         let end = Date().addingTimeInterval(seconds)
         while !test() && Date() < end {
             RunLoop.main.run(until: Date().addingTimeInterval(0.025))
@@ -124,6 +124,8 @@ enum SelfCheck {
             try? FileManager.default.removeItem(at: temp)
             settings.removePersistentDomain(forName: suite)
         }
+        try checkModel(temp,settings)
+        try checkReplies(temp)
         let file = temp.appendingPathComponent("备忘录.txt")
         try Data("preserve me".utf8).write(to: file)
         let target = try LinkTarget(file: file)
@@ -243,6 +245,17 @@ enum SelfCheck {
         try Data(data.utf8).write(to: path)
         precondition(wait { received?.first?.provider == "Codex" }, "FSEvents: log not detected")
         precondition(alerts.count == 1)
+        var output = [[SessionStep]]()
+        monitor.inspect(received!.first!.id,limit:40) { output.append($0) }
+        precondition(wait { output.count == 1 } && output.first?.isEmpty == true)
+        let extra = "{\"type\":\"event_msg\",\"timestamp\":\"\(timestamp)\",\"payload\":{\"type\":\"agent_message\",\"message\":\"hello\"}}\n"
+        let fileHandle = try FileHandle(forWritingTo:path)
+        try fileHandle.seekToEnd()
+        try fileHandle.write(contentsOf:Data(extra.utf8))
+        try fileHandle.close()
+        precondition(wait { output.last?.last?.text == "hello" },"selected detail did not refresh")
+        monitor.inspect(nil,limit:0) { _ in preconditionFailure("detail callback after close") }
+        print("✓ 展开会话后跟随真实文件事件更新详情")
         var prefs = AgentSources()
         prefs.disabled = [.codex]
         monitor.configure(prefs)

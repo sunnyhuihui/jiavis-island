@@ -6,11 +6,12 @@ import UserNotifications
 import IslandCore
 
 private enum Page: String, CaseIterable {
-    case general = "工作台", launch = "快速启动", agents = "接入 Agent", rules = "自动确认", about = "关于"
+    case general = "工作台", appearance = "外观与图标", launch = "快速启动", agents = "接入 Agent", rules = "自动确认", about = "关于"
     var icon: String {
         switch self {
         case .general: return "menubar.rectangle"
         case .launch: return "keyboard"
+        case .appearance: return "paintpalette"
         case .agents: return "terminal"
         case .rules: return "checkmark.shield"
         case .about: return "info.circle"
@@ -55,7 +56,7 @@ final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
         installed = Set(HookInstaller.Client.allCases.filter { installer.installed($0) })
         openCodeVersion = openCode.installed
         if window == nil {
-            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 692, height: 498),
+            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 750, height: 556),
                                styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                                backing: .buffered, defer: false)
             win.title = "jiavis-island 设置"
@@ -63,7 +64,6 @@ final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
             win.titlebarAppearsTransparent = true
             win.isReleasedWhenClosed = false
             win.isMovableByWindowBackground = true
-            win.appearance = NSAppearance(named: .darkAqua)
             win.contentView = NSHostingView(rootView: PreferencesView(prefs: self, model: model, keys: hotkeys))
             win.center()
             win.delegate = self
@@ -99,7 +99,11 @@ final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
         dialog.messageText = adding ? "接入 \(client.title)？" : "移除 \(client.title) 的接入？"
         dialog.informativeText = "将更新 ~/\(client.file)。已有配置会先在同目录备份，其他工具的 Hook 保留。\n\n"
             + (adding ? "客户端将调用应用内的 jiavis 命令上报状态。移动应用后需重新接入。" : "移除后新会话将停止通过此 Hook 上报。")
-        dialog.addButton(withTitle: adding ? "接入" : "移除")
+        let sendsReplies = adding && (client == .codex || client == .claude)
+        if sendsReplies {
+            dialog.informativeText += "\n同时开启刘海确认与回复。你可在请求出现时选择拒绝、允许或交回客户端。不会自动批准命令。"
+        }
+        dialog.addButton(withTitle: sendsReplies ? "接入并开启回复" : adding ? "接入" : "移除")
         dialog.addButton(withTitle: "取消")
         guard dialog.runModal() == .alertFirstButtonReturn else { return }
         do {
@@ -107,6 +111,7 @@ final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
             else { throw CocoaError(.fileNoSuchFile) }
             let backup = try installer.set(client, enabled: adding)
             installed = Set(HookInstaller.Client.allCases.filter { installer.installed($0) })
+            if sendsReplies { model.interactive = true }
             feedback = client == .codex && adding ? "请在 Codex 的 /hooks 中审阅并信任本次接入。" : "已更新，重启客户端后生效。"
             if backup != nil { feedback += "原配置已备份为 .bak。" }
         } catch { showError(error) }
@@ -149,7 +154,7 @@ struct PreferencesView: View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    Mark(size: 24)
+                    Mascot(book:model.artwork,size:30,active:model.animate && model.working > 0)
                     Text("jiavis-island").font(.system(size: 16, weight: .semibold, design: .rounded))
                 }.padding(.leading, 9).padding(.bottom, 23)
                 ForEach(Page.allCases, id: \.self) { item in
@@ -163,15 +168,15 @@ struct PreferencesView: View {
                             Text(item.rawValue)
                             Spacer()
                         }.padding(.horizontal, 12).frame(height: 36).contentShape(Rectangle())
-                            .foregroundStyle(prefs.page == item ? Color.jade : Color.white.opacity(0.8))
+                            .foregroundStyle(prefs.page == item ? Color.jade : Color.letters.opacity(0.8))
                             .background(prefs.page == item ? Color.jade.opacity(0.115) : .clear, in: RoundedRectangle(cornerRadius: 10))
                     }.buttonStyle(.plain)
                 }
                 Spacer()
                 Text("v" + prefs.version).font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(Color.muted).padding(12)
-            }.padding(.top, 49).padding(.horizontal, 14).padding(.bottom, 10).frame(width: 176)
-                .background(Color.black.opacity(0.27))
+            }.padding(.top, 49).padding(.horizontal, 14).padding(.bottom, 10).frame(width: 188)
+                .background(Color.adaptive(0xE8EBF3,0x0B0D12))
             VStack(alignment: .leading, spacing: 16) {
                 Text(prefs.page.rawValue).font(.system(size: 23, weight: .semibold))
                 ScrollView {
@@ -179,6 +184,7 @@ struct PreferencesView: View {
                         switch prefs.page {
                         case .general: general
                         case .launch: launch
+                        case .appearance: AppearancePage(model:model,book:model.artwork)
                         case .agents: agents
                         case .rules: rules
                         case .about: about
@@ -187,8 +193,8 @@ struct PreferencesView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 12)
                 }
             }.padding(.top, 43).padding(.horizontal, 26).padding(.bottom, 15)
-        }.frame(width: 692, height: 498).background(Color.ink)
-            .environment(\.colorScheme, .dark).tint(.jade).toggleStyle(.switch).controlSize(.small)
+        }.frame(width: 750, height: 556).background(Color.ink)
+            .foregroundStyle(Color.letters).tint(.jade).toggleStyle(.switch).controlSize(.small)
             .font(.system(size: 13))
     }
 
@@ -209,7 +215,7 @@ struct PreferencesView: View {
                 row("指针悬停时展开", $model.hover)
                 row("显示 Codex 剩余额度", $model.showQuota)
                 row("隐藏空闲会话", $model.hideIdle)
-                row("隐藏会话标题和项目名", $model.hideProjects)
+                row("隐私模式 · 隐藏标题、项目和对话，暂停回复", $model.hideProjects)
             }
             group {
                 row("待确认、完成和错误时展开提示", $model.banners)
@@ -237,8 +243,8 @@ struct PreferencesView: View {
                         } label: {
                             Text(item.name).font(.system(size:11,weight:.medium))
                                 .frame(maxWidth:.infinity).frame(height:29)
-                                .foregroundStyle(keys.binding.solo == item ? Color.ink : Color.white)
-                                .background(keys.binding.solo == item ? Color.jade : .white.opacity(0.085),
+                                .foregroundStyle(keys.binding.solo == item ? Color.ink : Color.letters)
+                                .background(keys.binding.solo == item ? Color.jade : Color.letters.opacity(0.085),
                                             in:RoundedRectangle(cornerRadius:7))
                         }.buttonStyle(.plain).accessibilityLabel("单按 " + item.name)
                     }
@@ -330,7 +336,7 @@ struct PreferencesView: View {
         Group {
             group {
                 HStack(spacing: 12) {
-                    Mark(size: 43)
+                    Mascot(book:model.artwork,size:49,active:model.animate)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("jiavis-island").font(.system(size: 19, weight: .semibold, design: .rounded))
                         note("贾维斯刘海工作台 · " + prefs.version)
@@ -356,7 +362,7 @@ struct PreferencesView: View {
     private func group<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 14, content: content)
             .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-            .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
+            .background(Color.surface, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.line))
     }
 
