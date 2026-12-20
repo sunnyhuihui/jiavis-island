@@ -38,16 +38,28 @@ public struct ReadRule: Codable, Identifiable, Equatable {
         digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 
-    public static func permits(_ input: [String: Any], rules: [ReadRule]) -> Bool {
+    static func requested(_ input: [String:Any], matching rules: [ReadRule]? = nil) -> ReadRule? {
         guard input["hook_event_name"] as? String == "PermissionRequest",
               input["tool_name"] as? String == "Read",
               let cwd = input["cwd"] as? String, cwd.hasPrefix("/"),
               let params = input["tool_input"] as? [String: Any],
               Set(params.keys).isSubset(of: ["file_path", "offset", "limit"]),
               let path = params["file_path"] as? String, path.hasPrefix("/"),
-              rules.contains(where: { $0.project == cwd && $0.file == path }),
-              let rule = try? ReadRule(project: URL(fileURLWithPath: cwd), file: URL(fileURLWithPath: path))
-        else { return false }
+              ![cwd,path].contains(where:{ raw in
+                  raw.contains("\0") || raw.contains("//") ||
+                      raw.split(separator:"/").contains(where:{ $0 == "." || $0 == ".." })
+              }) else { return nil }
+        // Foundation can spell /private/var as /var. Compare the exact paths used when the
+        // rule was created, then recheck symlinks, the link count and the full file digest.
+        let project = URL(fileURLWithPath:cwd,isDirectory:true)
+        let file = URL(fileURLWithPath:path,isDirectory:false)
+        if let rules, !rules.contains(where:{ $0.project == project.standardizedFileURL.path &&
+                                             $0.file == file.standardizedFileURL.path }) { return nil }
+        return try? ReadRule(project:project,file:file)
+    }
+
+    public static func permits(_ input: [String: Any], rules: [ReadRule]) -> Bool {
+        guard let rule = requested(input,matching:rules) else { return false }
         return rules.contains(rule)
     }
 }
@@ -67,6 +79,7 @@ public struct Bridge {
     public static let providers = [
         "claude": "Claude Code", "gemini": "Gemini CLI", "codex": "Codex",
         "cursor": "Cursor", "opencode": "OpenCode", "codebuddy": "CodeBuddy",
+        "deepseek": "DeepSeek", "huggingface": "Hugging Face",
         "copilot": "GitHub Copilot CLI", "workbuddy": "WorkBuddy", "custom": "自定义"
     ]
 
@@ -96,11 +109,22 @@ public struct Bridge {
         return AgentSession.merge(result, now: now)
     }
 
+    /// An answer to a stale prompt must not revive a completed or newer turn.
+    public func resolved(_ request: AgentRequest, fallback: Bool = false) {
+        guard var session = try? LocalData.read(AgentSession.self,at:eventURL(request.session.id)),
+              session.id == request.session.id, session.state == .waiting, session.updatedAt <= request.session.updatedAt
+        else { return }
+        session.mark(fallback ? .idle : .working, fallback ? "已交回脚本" : "已回复，等待更新", at:Date())
+        try? save(session)
+    }
+
     public func process(_ input: [String: Any], provider: String, event: String? = nil, now: Date = Date()) throws -> Bool {
-        guard let name = Self.providers[provider] else { throw BridgeError.unsupportedProvider }
+        guard let title = Self.providers[provider] else { throw BridgeError.unsupportedProvider }
         let rawID = input["session_id"] ?? input["conversation_id"] ?? input["sessionId"] ?? input["sessionID"]
         guard let id = rawID as? String, !id.isEmpty, id.utf8.count <= 512,
               let kind = event ?? input["hook_event_name"] as? String else { throw BridgeError.invalidEvent }
+        let script = AgentState(rawValue:kind) != nil
+        let name = script && provider == "gemini" ? "Gemini" : title
         let child = provider == "claude" ? input["agent_id"] as? String : nil
         if let child, child.isEmpty || child.utf8.count > 512 { throw BridgeError.invalidEvent }
         if ["subagentstart", "subagentstop"].contains(kind.lowercased()), child == nil { throw BridgeError.invalidEvent }
@@ -145,7 +169,7 @@ public struct Bridge {
         default: throw BridgeError.invalidEvent
         }
         var session = AgentSession(id: key, provider: name, project: project, detail: detail, state: .idle,
-                                   updatedAt: now, cwd: directory, origin: child == nil ? "Hook" : "子任务")
+                                   updatedAt: now, cwd: directory, origin: child == nil ? (script ? "脚本" : "Hook") : "子任务")
         let previous = try? LocalData.read(AgentSession.self, at: eventURL(key))
         if let prior = previous, prior.id == key, prior.isLive, (0..<86400).contains(now.timeIntervalSince(prior.updatedAt)) {
             session = prior

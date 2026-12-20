@@ -171,11 +171,39 @@ public struct ShelfItem: Codable, Identifiable, Equatable {
     }
 }
 
+/// History intentionally has no file bookmark, document content or custom label.
+public struct ShelfReference: Identifiable, Codable, Equatable {
+    public let location: URL
+    public let date: Date
+    public var id: URL { location }
+    public static let lifetime: TimeInterval = 30 * 86400
+
+    public init(location: URL, date: Date) {
+        self.location = location
+        self.date = date
+    }
+
+    public var available: Bool {
+        if location.isFileURL {
+            return (location.host ?? "").isEmpty && FileManager.default.fileExists(atPath:location.path)
+        }
+        return (try? LinkTarget(website:location.absoluteString)) != nil
+    }
+
+    public func target() throws -> LinkTarget {
+        guard available else { throw ShortcutError.missing }
+        return location.isFileURL ? try LinkTarget(file:location) : try LinkTarget(website:location.absoluteString)
+    }
+}
+
 /// One atomic file per collection. A failed write leaves the previous state intact.
 public final class Library {
     public private(set) var bindings: [UInt16: LinkTarget] = [:]
     public private(set) var shelf: [ShelfItem] = []
     public let root: URL
+    public private(set) var history: [ShelfReference] = []
+    public private(set) var historyError = false
+    private var historyFile: URL { root.appendingPathComponent("History.json") }
     private var invalidBindings = false
     private var invalidShelf = false
     public var hasLoadError: Bool { invalidBindings || invalidShelf }
@@ -192,6 +220,38 @@ public final class Library {
             do { shelf = try LocalData.read([ShelfItem].self, at: items) }
             catch { invalidShelf = true }
         }
+        if FileManager.default.fileExists(atPath:historyFile.path) {
+            do {
+                history = try LocalData.read([ShelfReference].self, at:historyFile)
+                try pruneHistory()
+            } catch { historyError = true }
+        }
+    }
+
+    public func pruneHistory(now: Date = Date()) throws {
+        let fresh = history.filter { now.timeIntervalSince($0.date) < ShelfReference.lifetime && $0.date <= now + 60 }
+        if fresh.count != history.count { try saveHistory(fresh) }
+    }
+
+    public func forget(_ location: URL?) throws {
+        if historyError && location != nil { throw ShortcutError.corruptData }
+        try saveHistory(location == nil ? [] : history.filter { $0.location != location })
+    }
+
+    private func saveHistory(_ items: [ShelfReference]) throws {
+        try LocalData.save(items, at:historyFile)
+        history = items
+        historyError = false
+    }
+
+    private func remember(_ targets: [LinkTarget]) {
+        guard !targets.isEmpty, !historyError else { return }
+        let now = Date()
+        var seen = Set<URL>()
+        let entries = targets.map { ShelfReference(location:$0.location, date:now) } + history
+        do {
+            try saveHistory(entries.filter { now.timeIntervalSince($0.date) < ShelfReference.lifetime && seen.insert($0.location).inserted })
+        } catch { historyError = true }
     }
 
     public func bind(_ key: UInt16, target: LinkTarget?, swapFrom: UInt16? = nil) throws {
@@ -219,12 +279,15 @@ public final class Library {
             }
         }
         try update(next)
+        remember(targets)
     }
 
     public func update(_ items: [ShelfItem]) throws {
         guard !invalidShelf else { throw ShortcutError.corruptData }
         let sorted = items.filter(\.pinned) + items.filter { !$0.pinned }
         try LocalData.save(sorted, at: root.appendingPathComponent("Shelf.json"))
+        let remaining = Set(sorted.map(\.id))
+        remember(shelf.filter { !remaining.contains($0.id) }.map(\.target))
         shelf = sorted
     }
 }

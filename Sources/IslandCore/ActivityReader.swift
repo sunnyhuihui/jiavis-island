@@ -43,6 +43,36 @@ public final class ActivityReader {
         var discardFragment = false
     }
 
+    private func accepts(_ url: URL, _ agent: LocalAgent) -> Bool {
+        if agent == .gemini {
+            return ["json","jsonl"].contains(url.pathExtension) && url.lastPathComponent.hasPrefix("session-")
+                && url.deletingLastPathComponent().lastPathComponent == "chats"
+        }
+        return url.pathExtension == "jsonl" && (agent != .codex || url.lastPathComponent.hasPrefix("rollout-"))
+    }
+
+    /// Only an indexed, still-identical file may supply the selected conversation.
+    /// Never follow a path supplied by a hook or persist the returned text.
+    public func steps(for id: String, limit: Int = 40) -> [SessionStep] {
+        let matches = files.filter { $0.value.session.id == id }
+        guard matches.count == 1, let (url,log) = matches.first,
+              let idx = roots.firstIndex(where:{ url.path.hasPrefix($0.path+"/") }),
+              url.resolvingSymlinksInPath().path.hasPrefix(roots[idx].resolvingSymlinksInPath().path+"/") else { return [] }
+        let fd = open(url.path,O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return [] }
+        let handle = FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+        defer { try? handle.close() }
+        var st = stat()
+        guard fstat(fd,&st) == 0, st.st_ino == log.inode, (st.st_mode & S_IFMT) == S_IFREG else { return [] }
+        return (try? Transcript.read(file:handle,agent:agents[idx],legacyJSON:url.pathExtension == "json",
+                                     limit:min(max(limit,1),160))) ?? []
+    }
+
+    public func revision(for id: String) -> String? {
+        guard let log = files.values.first(where:{ $0.session.id == id }) else { return nil }
+        return "\(log.inode):\(log.seenSize):\(log.modified.timeIntervalSince1970)"
+    }
+
     /// Paths are hints from FSEvents. The periodic rescan handles coalesced or dropped events.
     public func poll(now: Date = Date(), changed: [URL] = [], rescan: Bool = false) -> [AgentSession] {
         var recoveryBudget = 32 * 1024 * 1024
@@ -55,8 +85,7 @@ public final class ActivityReader {
             for (index, root) in roots.enumerated() {
                 guard let entries = manager.enumerator(at: root, includingPropertiesForKeys: keys,
                                                       options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
-                for case let url as URL in entries where url.pathExtension == "jsonl" {
-                    if agents[index] == .codex && !url.lastPathComponent.hasPrefix("rollout-") { continue }
+                for case let url as URL in entries where accepts(url,agents[index]) {
                     guard let info = try? url.resourceValues(forKeys: Set(keys)), info.isRegularFile == true,
                           info.isSymbolicLink != true, let date = info.contentModificationDate,
                           now.timeIntervalSince(date) < 86400 else { continue }
@@ -68,9 +97,8 @@ public final class ActivityReader {
         }
         files = files.filter { now.timeIntervalSince($0.value.modified) < 86400 }
         for url in candidates {
-            guard url.pathExtension == "jsonl",
-                  let index = roots.firstIndex(where: { url.path.hasPrefix($0.path + "/") }),
-                  agents[index] != .codex || url.lastPathComponent.hasPrefix("rollout-") else { continue }
+            guard let index = roots.firstIndex(where: { url.path.hasPrefix($0.path + "/") }),
+                  accepts(url,agents[index]) else { continue }
             guard let attrs = try? manager.attributesOfItem(atPath: url.path),
                   attrs[.type] as? FileAttributeType == .typeRegular,
                   let size = (attrs[.size] as? NSNumber)?.uint64Value,
@@ -89,6 +117,7 @@ public final class ActivityReader {
             case .codex: id = "codex:" + stem.suffix(36)
             case .claude: id = AgentSession.claudeID(parent, child: child)
             case .workbuddy: id = "workbuddy:" + stem
+            case .gemini: id = "gemini:" + stem
             }
             func freshLog() -> Log {
                 let session = AgentSession(id: id, provider: agent.title, project: "本机会话",
@@ -103,6 +132,20 @@ public final class ActivityReader {
             guard let handle = try? FileHandle(forReadingFrom: url) else { continue }
             defer { try? handle.close() }
             do {
+                if agent == .gemini && url.pathExtension == "json" {
+                    guard size <= Transcript.legacyLimit, let data = try handle.read(upToCount:Int(size)) else {
+                        files.removeValue(forKey:url);continue
+                    }
+                    bytesRead += UInt64(data.count)
+                    guard let (meta,rows) = Transcript.legacy(data) else { continue }
+                    log = freshLog()
+                    parseGemini(meta,log:&log)
+                    for row in rows { parseGemini(row,log:&log) }
+                    log.modified = modified
+                    log.seenSize = size
+                    files[url] = log
+                    continue
+                }
                 let skipped = size - log.offset > tailSize
                 if skipped {
                     if log.offset == 0 {
@@ -115,6 +158,7 @@ public final class ActivityReader {
                             log.session.origin = header.session.origin
                             log.session.cwd = header.session.cwd
                             log.session.project = header.session.project
+                            log.session.title = header.session.title
                         }
                     }
                     log.offset = size - tailSize
@@ -153,7 +197,7 @@ public final class ActivityReader {
         for log in files.values {
             var entry = log.session
             if entry.id.hasPrefix("workbuddy:") { work.append(entry); continue }
-            entry.title = titles[entry.id]
+            entry.title = titles[entry.id] ?? entry.title
             regular.append(entry)
         }
         if let buddy { regular += buddy.combine(work, now:now) }
@@ -261,11 +305,39 @@ public final class ActivityReader {
         } catch { return }
     }
 
+    private func parseGemini(_ row: [String:Any], log: inout Log) {
+        let meta = row["$set"] as? [String:Any] ?? row
+        if let id = meta["sessionId"] as? String, !id.isEmpty, id.utf8.count <= 512 {
+            log.session.id = "gemini:" + id
+        }
+        if let cwd = (meta["directories"] as? [String])?.first, cwd.hasPrefix("/") {
+            log.session.cwd = cwd
+            log.session.project = URL(fileURLWithPath:cwd).lastPathComponent
+        }
+        if includeTitles, let title = meta["summary"] as? String {
+            log.session.title = String(title.prefix(100))
+        }
+        guard let stamp = row["timestamp"] as? String, let time = dates.date(from:stamp) ?? plain.date(from:stamp),
+              time >= log.session.updatedAt else { return }
+        switch row["type"] as? String {
+        case "user": log.session.mark(.working,"正在处理",at:time,begin:time)
+        case "gemini":
+            if let tool = (row["toolCalls"] as? [[String:Any]])?.last {
+                let status = tool["status"] as? String
+                let waiting = ["awaiting_approval","awaiting_confirmation","waiting"].contains(status ?? "")
+                log.session.mark(waiting ? .waiting : .working,waiting ? "等待你的操作" : Self.toolLabel(tool["name"] as? String ?? ""),at:time)
+            } else { log.session.mark(.completed,"本轮结束",at:time) }
+        case "error": log.session.mark(.failed,"请求出错",at:time)
+        default: break
+        }
+    }
+
     private func parse(_ data: Data, agent: LocalAgent, log: inout Log) {
         let codex = agent == .codex
         guard !data.isEmpty, data.count <= 256 * 1024 else { return }
-        guard let row = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let kind = row["type"] as? String else { return }
+        guard let row = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        if agent == .gemini { parseGemini(row,log:&log); return }
+        guard let kind = row["type"] as? String else { return }
         if codex && !["event_msg", "session_meta", "response_item"].contains(kind) { return }
         let payload = codex ? (row["payload"] as? [String: Any] ?? [:]) : row
         if let cwd = payload["cwd"] as? String, cwd.hasPrefix("/") {

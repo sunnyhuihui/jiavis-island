@@ -1,7 +1,7 @@
 import Foundation
 
 public enum LocalAgent: String, Codable, CaseIterable, Identifiable {
-    case codex, claude, workbuddy
+    case codex, claude, workbuddy, gemini
     public var id: String { rawValue }
     public var title: String { Bridge.providers[rawValue] ?? rawValue }
     public var relativePath: String {
@@ -9,6 +9,7 @@ public enum LocalAgent: String, Codable, CaseIterable, Identifiable {
         case .codex: return ".codex/sessions"
         case .claude: return ".claude/projects"
         case .workbuddy: return ".workbuddy/projects"
+        case .gemini: return ".gemini/tmp"
         }
     }
     public var folderName: String { (relativePath as NSString).lastPathComponent }
