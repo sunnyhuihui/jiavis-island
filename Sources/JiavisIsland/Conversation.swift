@@ -11,6 +11,7 @@ extension IslandModel {
         if hideProjects { jump(item); return }
         if !expanded || tab != .activity { show(.activity,true) }
         locked = true
+        showTools = false
         selected = item
         transcript = []
         loadDetail(limit:40)
@@ -23,9 +24,10 @@ extension IslandModel {
         let generation = detailGeneration
         detailLimit = limit
         reading = true
-        inspect(id,limit) { [weak self] steps in
+        inspect(id,limit,showTools) { [weak self] steps,hasEarlier in
             guard let self, self.detailGeneration == generation, self.selected?.id == id, !self.hideProjects else { return }
             if self.reading { self.reading = false }
+            if self.hasEarlier != hasEarlier { self.hasEarlier = hasEarlier }
             if steps != self.transcript { self.transcript = steps }
         }
     }
@@ -36,7 +38,8 @@ extension IslandModel {
         selected = nil
         reading = false
         transcript = []
-        inspect(nil,0) { _ in }
+        hasEarlier = false
+        inspect(nil,0,false) { _,_ in }
         if expanded { resize() }
     }
 
@@ -63,21 +66,28 @@ extension IslandModel {
             reply(AgentDecision(request.id,.handoff)) { _ in }
             return
         }
+        if autoRespond(request) { return }
         let alreadyShown = sessions.contains { $0.id == request.session.id && $0.state == .waiting &&
             request.session.updatedAt.timeIntervalSince($0.updatedAt) < 2 }
         pending.append(request)
-        if !alreadyShown { notify([request.session]) }
+        if watch.active { watch.accepted(request) }
+        if !alreadyShown || trustCount(request.session) != nil { notify([request.session]) }
     }
 
     func finish(_ id: UUID) {
         guard let request = pending.first(where:{ $0.id == id }) else { return }
         pending.removeAll { $0.id == id }
+        watch.finish(id)
         if toast == request.session { toast = nil; resize() }
     }
 
     func handoffAll() {
+        if !trusted.isEmpty { trusted.removeAll() }
         if let toast, pending.contains(where:{ $0.session == toast }) { self.toast = nil; resize() }
-        for request in pending { reply(AgentDecision(request.id,.handoff)) { _ in } }
+        for request in pending {
+            watch.finish(request.id)
+            reply(AgentDecision(request.id,.handoff)) { _ in }
+        }
         if !pending.isEmpty { pending.removeAll() }
     }
 
@@ -110,7 +120,7 @@ extension Preferences {
     /// Only persist after a live, explicit answer. Do not enable a disabled group of old rules.
     func remember(_ rule: ReadRule) {
         let file = bridge.policy
-        DispatchQueue.global(qos:.userInitiated).async {
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
             let valid = (try? ReadRule(project:URL(fileURLWithPath:rule.project),file:URL(fileURLWithPath:rule.file))) == rule
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }

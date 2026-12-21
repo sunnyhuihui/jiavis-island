@@ -48,6 +48,8 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
     @Published var results: [LinkTarget] = []
     @Published var selection = 0
     @Published var hovered: UInt16?
+    @Published var dropTarget: UInt16?
+    static let rowOffsets: [CGFloat] = [0, 0.33, 0.65, 1.13]
     @Published var message = ""
     @Published var gap: CGFloat = 9
     @Published var side: CGFloat = 66
@@ -145,6 +147,7 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     func hide() {
+        if dropTarget != nil { dropTarget = nil }
         previewing = false
         overviewGeneration &+= 1
         if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
@@ -161,7 +164,7 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
               let app = NSWorkspace.shared.frontmostApplication else { return }
         frontName = app.localizedName ?? ""
         let pid = app.processIdentifier
-        DispatchQueue.global(qos:.userInitiated).async {
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
             let count = AppWindows.count(for:pid)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.overviewGeneration == generation, self.isVisible else { return }
@@ -173,10 +176,10 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
     func perform(_ action: OptionAction) {
         switch action {
         case .windows:
-            if isVisible { hide() }
             AppWindows.show { [weak self] in
                 self?.report("无法显示应用窗口，请试用系统快捷键 ⌃↓。")
             }
+            if isVisible { hide() }
         case .target(let code):
             guard let target = library.bindings[code] else { return }
             if target.kind == .application {
@@ -206,7 +209,7 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
 
     func windowDidResignKey(_ notification: Notification) {
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.modal, self.panel?.isKeyWindow != true else { return }
+            guard let self, !self.modal, !self.editing, self.panel?.isKeyWindow != true else { return }
             self.hide()
         }
     }
@@ -264,11 +267,41 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
         catch { message = "无法打开「\(target.title)」，请右键重新绑定。" }
     }
 
+    func dropKey(from code: UInt16, point: CGPoint) -> UInt16? {
+        guard point.x.isFinite, point.y.isFinite,
+              let row = Keyboard.rows.firstIndex(where:{ $0.contains(code) }),
+              let col = Keyboard.rows[row].firstIndex(of:code) else { return nil }
+        let xUnit = side + gap, yUnit = xUnit + 8
+        let x = point.x + (CGFloat(col) + Self.rowOffsets[row]) * xUnit
+        let y = point.y + CGFloat(row) * yUnit
+        guard y >= -gap/2, y < CGFloat(Keyboard.rows.count)*yUnit-gap/2 else { return nil }
+        let line = Int((y+gap/2)/yUnit)
+        let position = (x+gap/2)/xUnit - Self.rowOffsets[line]
+        guard position >= 0, position < CGFloat(Keyboard.rows[line].count) else { return nil }
+        return Keyboard.rows[line][Int(position)]
+    }
+
+    func move(from: UInt16, to: UInt16?) {
+        dropTarget = nil
+        guard let to, from != to, let target = library.bindings[from] else { return }
+        bind(target,key:to,from:from)
+    }
+
+    func acceptDrop(_ entries: [LinkTarget], at code: UInt16) {
+        changeKeys { try library.bindDrop(entries,startingAt:code) }
+    }
+
     func bind(_ target: LinkTarget?, key: UInt16, from: UInt16? = nil) {
+        changeKeys { try library.bind(key, target:target, swapFrom:from) }
+    }
+
+    private func changeKeys(_ apply: () throws -> Void) {
         do {
-            try library.bind(key, target: target, swapFrom: from)
+            try apply()
+            let previous = Set(bindings.keys)
             bindings = library.bindings
-            bindingsChanged(Set(bindings.keys))
+            let current = Set(bindings.keys)
+            if current != previous { bindingsChanged(current) }
             message = ""
         } catch { message = error.localizedDescription }
     }
@@ -370,7 +403,7 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
     func indexApplications(force: Bool = false) {
         guard !indexing && (force || Date().timeIntervalSince(lastIndex) > 120) else { return }
         indexing = true
-        DispatchQueue.global(qos:.userInitiated).async {
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
             let result = ApplicationCatalog.scan()
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }

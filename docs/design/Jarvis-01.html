@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:">
+<title>Jarvis 01 · 图标编辑器</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#19181e;background:#f8f8fa;font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;-webkit-font-smoothing:antialiased}
+button,select,input{font:inherit;color:inherit;cursor:pointer}button,select{border:none;background:none;padding:0;white-space:nowrap}
+button:hover{opacity:.78}button:focus-visible,input:focus-visible{outline:3px solid #8060fb;outline-offset:4px}
+button:disabled{opacity:.35}svg{vertical-align:middle;width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+main{width:min(1140px,94vw);margin:0 auto;padding:clamp(12px,4.6vh,56px) 0 22px}
+header{display:flex;align-items:center;gap:16px;margin:0 4px 22px}
+h1{font:750 31px/1.1 ui-rounded,system-ui,sans-serif;letter-spacing:-1.4px;margin:0}h1 small{letter-spacing:0;font-size:15px;font-weight:500;margin-left:15px;color:#71727e}
+.flex{display:flex;align-items:center;gap:10px}.stretch{flex:1}.action,.soft{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:10px 15px;border-radius:14px;font-weight:550;font-size:13px}
+.action{background:#1d1c23;color:#fff}.soft{background:white;border:1px solid #e3e3e8}.panel{background:white;display:grid;grid-template-columns:minmax(0,1fr) 335px;border-radius:26px;border:1px solid #e4e4ea;box-shadow:0 15px 40px #27243808;overflow:hidden}
+aside{padding:25px 27px 23px;display:flex;flex-direction:column;gap:18px;border-left:1px solid #e7e7eb}
+h2{font-size:18px;font-weight:650;margin:0}.lighttext{font-size:12px;color:#777782}
+#stage{position:relative;min-height:520px;background:radial-gradient(ellipse at 50% 48%,#fff,#fbfbfd);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;padding:52px 16px 56px;transition:background-color .2s}
+#stage.dark{background:#111119;color:white}.notch{position:absolute;top:0;left:50%;transform:translateX(-50%);width:236px;height:34px}.float{position:absolute;top:22px;right:20px}
+.circle{height:35px;width:35px;display:grid;place-items:center;border-radius:50%;border:1px solid #dcdce46b;background:#83838d0c}
+.circle:hover,.circle[aria-pressed="true"]{background:#8787951e}
+#large{width:min(100%,590px);aspect-ratio:1.666;max-height:410px;object-fit:contain;touch-action:pan-y}
+#eyesTip{color:#8c8d96;font-size:12px;position:absolute;bottom:94px}
+.seg{display:flex;gap:3px;background:#89899c17;border-radius:14px;padding:4px;font-size:13px;align-items:stretch}
+.seg button{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;gap:5px;padding:7px 15px;border-radius:11px;font-weight:500;color:#7b7c87}
+.seg button[aria-pressed=true]{background:#fff;box-shadow:0 1px 4px #19182013;color:#15151b}.dark .seg button[aria-pressed=true]{background:#393942;color:white}
+#status{position:absolute;bottom:30px}.line{display:flex;align-items:center;justify-content:space-between;gap:7px}.knob{display:grid;gap:7px;min-height:45px}
+.knob output{font-size:12px;color:#757582;font-variant-numeric:tabular-nums}.knob label,.sectiontitle{font-size:13px;font-weight:550}
+input[type=range]{width:100%;height:17px;appearance:none;-webkit-appearance:none;background:transparent;margin:0;display:block}
+input[type=range]::-webkit-slider-runnable-track{border-radius:4px;height:5px;background:linear-gradient(90deg,#33313c var(--v),#efedf2 var(--v))}
+input[type=range]::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:16px;height:16px;background:white;border:1px solid #d7d8dc;border-radius:50%;box-shadow:0 1px 4px #0003;margin-top:-5.5px}
+input[type=range]#hue::-webkit-slider-runnable-track{background:linear-gradient(90deg,#6ee1ff,#6a6fff,#d64ef2,#ff368c,#ff7c35,#ffdb51,#5ae796,#6ee1ff)}
+fieldset{margin:0;padding:0;border:none;display:grid;gap:13px}
+.swatch{width:32px;height:32px;border-radius:50%;transform:rotate(-10deg);background:radial-gradient(at 8% 92%,#ffbd1e,transparent 70%),linear-gradient(65deg,#ff4544,#fb4dc0)}
+#cool{background:radial-gradient(at 58% 5%,#89fff4,transparent 68%),linear-gradient(65deg,#36b4ff,#3638fa)}
+.swatch[aria-pressed=true]{outline:1.8px solid #212029;outline-offset:3px}#buddy{width:34px;height:21px;accent-color:#1b1b21}
+hr{height:1px;background:#eeeef1;border:0;margin:0}.bottom{display:flex;justify-content:space-between;gap:15px;align-items:center;margin:19px 4px;font-size:12px;color:#797982}
+#download{position:relative}#menu{position:absolute;z-index:2;right:0;top:52px;width:210px;padding:6px;background:white;box-shadow:0 8px 40px #14122820;border-radius:15px;border:1px solid #e3e4ea}
+#menu button{padding:10px 12px;border-radius:9px;width:100%;text-align:left;font-size:13px}#menu button:hover{background:#f4f4f7;opacity:1}
+#message{font-variant-numeric:tabular-nums;max-width:900px;word-break:break-all}
+@media(max-width:830px){main{padding-top:14px}.panel{grid-template-columns:1fr}#stage{min-height:390px;padding-top:44px;padding-bottom:92px}#large{max-height:300px}.notch{width:192px;height:auto}#eyesTip{bottom:78px}#status{bottom:20px}aside{border-top:1px solid #eee;border-left:none}h1 small{display:none}header{gap:8px}.float{top:52px;right:12px}#copy{padding:10px}#copy svg{display:none}.soft,.action{padding:10px 12px}#download{font-size:12px}.bottom{flex-wrap:wrap}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head><body><main>
+<header><h1>Jarvis 01<small>图标编辑器</small></h1><div class="stretch"></div>
+<button id="copy" class="soft"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M16 5V4a2 2 0 0 0-2-2H5a3 3 0 0 0-3 3v9a2 2 0 0 0 2 2h1"/></svg>复制参数</button>
+<div id="download"><button id="save" class="action" aria-expanded="false" aria-controls="menu"><svg viewBox="0 0 24 24"><path d="M12 2v13M7 10l5 5 5-5M3 16v2a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-2"/></svg>导出</button>
+<div id="menu" hidden><button data-save="pair">组合图标 · 透明 PNG</button><button data-save="single">主角 · 透明 PNG</button><button data-save="paths" title="分层路径和渐变，不含颗粒和动画">可编辑路径 · SVG</button><button data-save="motion">动态图标 · SVG</button><button data-save="json">保存参数文件</button></div></div></header>
+<div class="panel">
+<section id="stage" aria-label="图标与刘海预览">
+<canvas class="notch" id="notch" width="472" height="68" aria-label="实际刘海比例"></canvas>
+<div class="float flex">
+<button id="night" class="circle" aria-label="切换日夜配色" title="切换日夜配色"><svg viewBox="0 0 24 24"><path d="M21 13a9 9 0 0 1-10-10 9 9 0 1 0 10 10Z"/></svg></button>
+<button id="play" class="circle" aria-label="暂停动画" title="暂停动画"></button>
+</div>
+<canvas id="large" width="1180" height="708" aria-label="Jarvis 图标"></canvas>
+<div id="eyesTip">移动鼠标，看看它们的眼神</div>
+<div id="status" class="seg" role="group" aria-label="Agent 状态"><button data-mode="work">工作中</button><button data-mode="wait">待确认</button><button data-mode="sleep">休息</button></div>
+</section>
+<aside>
+<div class="line"><h2>调一调</h2><button id="reset" class="lighttext">恢复默认</button></div>
+<div class="line"><span class="sectiontitle">主角配色</span><div class="flex" style="gap:14px;margin-right:4px"><button class="swatch" id="warm" title="粉橙" aria-label="粉橙"></button><button class="swatch" id="cool" title="蓝紫" aria-label="蓝紫"></button></div></div>
+<fieldset id="knobs"></fieldset>
+<hr>
+<div class="line"><label for="buddy" class="sectiontitle">显示小伙伴</label><input type="checkbox" id="buddy" role="switch"></div>
+<fieldset id="companion"></fieldset>
+</aside></div>
+<div class="bottom"><span id="message" aria-live="polite">调整只保存在本机。点「恢复默认」可回到 Jarvis 01 原版。</span><button id="importFile">导入参数</button><input type="file" hidden id="file" accept=".json"></div>
+</main><script>
+const initial = {"hue":0,"round":44,"eyes":109,"tilt":-7,"look":36,"grain":43,"pal":1,"size":51,"mode":"work","motion":true,"duo":true,"night":false};
+let config={...initial};
+function canvas(w,h=w){let c=document.createElement('canvas');c.width=w;c.height=h;return c}
+function shape(small,q,p=new Path2D()){
+  let t=q.round/100;
+  if(!small){
+    p.moveTo(10,79);
+    p.bezierCurveTo(7-9*t,65,8-8*t,42,14-5*t,26+5*t);
+    p.bezierCurveTo(18,12,29,12-4*t,46,10-2*t);
+    p.bezierCurveTo(66,7-2*t,77,6,85,22+4*t);
+    p.bezierCurveTo(91+6*t,35,97+2*t,61,91,76);
+    p.bezierCurveTo(87,89,75,95,62,88+5*t);
+    p.bezierCurveTo(54,84+8*t,52,81+9*t,46,81+9*t);
+    p.bezierCurveTo(35,81+7*t,18,96,10,79);
+  } else {
+    p.moveTo(8,61);
+    p.bezierCurveTo(5,49,12,34,24,32);
+    p.bezierCurveTo(32,30,35,30,40,23);
+    p.bezierCurveTo(54,1,85,10,86,36);
+    p.bezierCurveTo(86,46,90,45,93,58);
+    p.bezierCurveTo(98,81,81,94,60,86);
+    p.bezierCurveTo(40,77,14,93,8,61);
+  }
+  p.closePath();return p
+}
+function tones(small,q){
+ let blue=small==!!q.pal;
+ let palette=blue?['#4655ff','#50ccff','#acfff1','#1264ff','#7341fc']:['#ff494c','#ff35a6','#ff99ec','#ff9928','#ffcf29'];
+ const washes=[];
+ function wash(...args){washes.push(args)}
+ if(blue){
+  wash(88,94,62,palette[4]);wash(49,66,51,palette[3]);wash(19,34,65,'#49b9ff');wash(0,78,47,'#9bebff');wash(53,15,61,palette[1]);wash(50,0,52,palette[2])
+ }else{
+  wash(17,68,62,'#ff6b29');wash(15,94,61,palette[3]);wash(2,105,43,palette[4]);
+  wash(54,0,64,'#ff1971');wash(84,35,65,palette[1]);wash(107,52,55,palette[2]);wash(83,107,52,'#ff6cce');
+  wash(60,90,32,'#ff5e88',.74)
+ }
+ if(q.night){wash(18,8,73,blue?'#d3fffd':'#ffcb54',.37);wash(83,84,59,blue?'#884cff':'#d941ff',.45)}
+ return {base:palette[0],washes}
+}
+function paint(small,q,n=700){
+ let c=canvas(n),g=c.getContext('2d'),s=n/100;
+ const {base,washes}=tones(small,q);
+ g.save();g.scale(s,s);g.clip(shape(small,q));
+ g.fillStyle=base;g.fillRect(0,0,100,100);
+ function wash(x,y,r,color,a=1){
+  let f=g.createRadialGradient(x,y,0,x,y,r);
+  f.addColorStop(0,color);f.addColorStop(.36,color+'dc');f.addColorStop(1,color+'00');
+  g.globalAlpha=a;g.fillStyle=f;g.fillRect(0,0,100,100)
+ }
+ for(const args of washes)wash(...args);
+ g.restore();
+ if(q.hue){let rotation=q.hue*Math.PI/180,co=Math.cos(rotation),si=Math.sin(rotation),pix=g.getImageData(0,0,n,n),d=pix.data;
+  for(let i=0;i<d.length;i+=4){if(!d[i+3])continue;let r=d[i],g1=d[i+1],b=d[i+2],avg=(r+g1+b)/3,offset=si*.57735;
+   d[i]=avg+co*(r-avg)+(b-g1)*offset;d[i+1]=avg+co*(g1-avg)+(r-b)*offset;d[i+2]=avg+co*(b-avg)+(g1-r)*offset}
+  g.putImageData(pix,0,0)
+ }
+ let a=g.getImageData(0,0,n,n),ar=a.data,rand=18;
+ for(let i=0;i<ar.length;i+=4){if(!ar[i+3])continue;rand=(Math.imul(rand,1664525)+1013904223)>>>0;let j=(rand/4294967296-.5)*q.grain*.43;for(let k=0;k<3;k++)ar[i+k]+=j}
+ g.putImageData(a,0,0);return c
+}
+let skins = [],stamp='';
+let editing=false;
+function character(g,x,y,size,small,q,time=0,mouse=null,layer='all'){
+ let key=[q.round,q.grain,q.pal,q.hue,q.night,editing].join();
+ if(key!==stamp){skins=[paint(false,q,editing?240:860),paint(true,q,editing?200:530)];stamp=key}
+ let u=time+(small?1.4:0),idle=q.mode==='sleep',wait=q.mode==='wait',anim=time>0;
+ let hop=anim?(idle?1.2*Math.sin(u*1.8):wait?-Math.pow(Math.max(0,Math.sin(u*4)),6)*5:2*Math.sin(u*2*Math.PI/3.8)):0;
+ g.save();g.translate(x,y+hop*size/100);g.scale(size/100,size/100);g.rotate((small?11:q.tilt)*Math.PI/180+(anim?.018*Math.sin(u*2*Math.PI/3.8):0));
+ g.translate(-50,-50);
+ if(layer!=='face')g.drawImage(skins[small?1:0],0,0,100,100);
+ if(layer==='body'){g.restore();return}
+ let blink=anim?Math.min(1,Math.abs(((u+.3)%3.8)-2.7)/.09):1;
+ g.translate(small?43:60,small?56:52);g.rotate((small?4:-q.tilt*.60)*Math.PI/180);
+ let z=q.eyes/100*(small?1.11:1);g.scale(z,z);
+ for(let a of [-1,1]){
+  g.save();g.translate(9.25*a,a*(small?1.35:-.36));
+  if(idle||blink<.15){
+    g.beginPath();g.moveTo(-6.5,-1);g.quadraticCurveTo(0,4.5,6.5,-1);g.lineWidth=2.35;g.lineCap='round';g.strokeStyle='#1a121a';g.stroke()
+  }else{
+    g.scale(1,blink);
+    g.fillStyle='#fffefe';g.beginPath();g.ellipse(0,0,9.5,9.4,0,0,Math.PI*2);g.fill();
+    let dx=small?-3.25:q.look*.09,dy=small?-2.1:1.9;
+    if(anim && !idle){dx+=Math.sin(u*2*Math.PI/3.8)*1.05;dy+=Math.cos(u*2*Math.PI/3.8)*.85}
+    if(mouse){let d=Math.max(60,Math.hypot(mouse[0]-x,mouse[1]-y));dx=3.8*(mouse[0]-x)/d;dy=3*(mouse[1]-y)/d}
+    g.fillStyle='#121117';g.beginPath();g.ellipse(Math.min(3.75,Math.max(-3.75,dx)),dy,5.48,6.1,small?-.24:.18,0,Math.PI*2);g.fill()
+  }
+  g.restore()
+ }
+ if(wait){g.beginPath();g.arc(0,12,3,0,Math.PI*2);g.fillStyle='#171116';g.fill()}
+ g.restore()
+}
+function layout(w,h,q,solo){
+ const extra=Math.max(0,q.size-49),s=Math.min(w/(solo?1.08:1.52+extra*.005),h*(.94-Math.max(0,Math.abs(q.tilt)-10)*.004));
+ return [s,w*.5-(solo?0:s*(.175+(q.size-49)*.0038)),h*.47]
+}
+function paintScene(g,w,h,q,time=0,mouse=null,shadow=true,solo=false){
+ g.clearRect(0,0,w,h);let [size,x,y]=layout(w,h,q,solo);
+ function ground(a,b,r){g.fillStyle=q.night?'rgba(0,0,0,.29)':'rgba(43,36,58,.075)';g.beginPath();g.ellipse(a,b,r,r*.089,0,0,Math.PI*2);g.fill()}
+ if(shadow)ground(w*.5,y+.487*size,(solo?.39:.584)*size);
+ character(g,x,y,size,false,q,time,mouse);
+ if(!solo) character(g,x+size*(.42+q.size*.0038),y+size*(.426-q.size*.0044),size*q.size/100,true,q,time,mouse)
+}
+
+// Reuse the same curves and washes for a fully editable SVG. Grain stays
+// in the raster and motion exports so paths can be edited without filters.
+function pathBody(small,q,name) {
+ let d='';
+ shape(small,q,{
+  moveTo(...a){d+='M'+a.join(' ')}, bezierCurveTo(...a){d+='C'+a.join(' ')}, closePath(){d+='Z'}
+ });
+ const {base,washes}=tones(small,q);
+ function ink(hex){
+   if(!q.hue)return hex;
+   let [r,g,b]=hex.slice(1).match(/../g).map(h=>parseInt(h,16));
+   let t=q.hue*Math.PI/180,m=(r+g+b)/3,c=Math.cos(t),s=Math.sin(t)*.57735;
+   const rgb=new Uint8ClampedArray([m+c*(r-m)+(b-g)*s,m+c*(g-m)+(r-b)*s,m+c*(b-m)+(g-r)*s]);
+   return '#'+Array.from(rgb,v=>v.toString(16).padStart(2,'0')).join('')
+ }
+ let defs='',paths='<path d="'+d+'" fill="'+ink(base)+'"/>';
+ washes.forEach(([cx,cy,r,color,opacity=1],i)=>{
+   const id=name+'-tone-'+i, fill=ink(color);
+   defs+='<radialGradient id="'+id+'" gradientUnits="userSpaceOnUse" cx="'+cx+'" cy="'+cy+'" r="'+r+'">'+
+     '<stop stop-color="'+fill+'"/><stop offset=".36" stop-color="'+fill+'" stop-opacity=".863"/>'+
+     '<stop offset="1" stop-color="'+fill+'" stop-opacity="0"/></radialGradient>';
+   paths+='<path d="'+d+'" fill="url(#'+id+')" opacity="'+opacity+'"/>';
+ });
+ return '<defs>'+defs+'</defs><g id="'+name+'-body">'+paths+'</g>'
+}
+function vector(q,editable=false) {
+ const w=q.duo?1536:1024,h=1024, [s,x,y]=layout(w,h,q,!q.duo);
+ const idle=q.mode==='sleep', wait=q.mode==='wait';
+ function piece(small,a,b,r) {
+  const scale=q.eyes/100*(small?1.11:1);
+  const eyes=[-1,1].map(side=>{
+   let eye=idle?'<path d="M-6.5 -1Q0 4.5 6.5 -1" stroke="#1a121a" stroke-width="2.35" stroke-linecap="round" fill="none"/>':
+    '<ellipse rx="9.5" ry="9.4" fill="#fffefe"/><g transform="translate('+(small?-3.25:q.look*.09)+' '+(small?-2.1:1.9)+')"><ellipse class="look" rx="5.48" ry="6.1" fill="#121117" transform="rotate('+(small?-13.75:10.3)+')"/></g>';
+   return '<g transform="translate('+(9.25*side)+' '+side*(small?1.35:-.36)+')"><g class="lids">'+eye+'</g></g>'
+  }).join('');
+  const name=small?'buddy':'jarvis';
+  const body=editable?pathBody(small,q,name):'<image width="100" height="100" xlink:href="'+paint(small,q,small?256:512).toDataURL()+'"/>';
+  return '<g id="'+name+'" transform="translate('+a+' '+b+') scale('+r/100+')"><g class="'+(small?'mini':'hero')+'"><g transform="rotate('+(small?11:q.tilt)+') translate(-50 -50)">'+
+   body+'<g id="'+name+'-face" transform="translate('+(small?'43 56':'60 52')+') rotate('+(small?4:-q.tilt*.6)+') scale('+scale+')">'+eyes+
+   (wait?'<circle cy="12" r="3" fill="#171116"/>':'')+'</g></g></g></g>'
+ }
+ const css='@keyframes move{0%,100%{transform:translateY(0)}50%{transform:translateY('+(idle?-1.5:wait?-4.5:-3.4)+'px)}}'+
+ '@keyframes blink{0%,53%,58%,100%{transform:scaleY(1)}55.5%{transform:scaleY(.07)}}'+
+ '@keyframes look{0%,100%{transform:translate(0,0)}42%,61%{transform:translate(-.92px,-.84px)}}'+
+ '.mini,.hero{animation:move '+(idle?3.8:wait?1.1:2.8)+'s ease-in-out infinite}.mini{animation-delay:-.8s}'+
+ (idle?'':'.lids{animation:blink 3.8s ease-in-out infinite}.mini .lids{animation-delay:-1.36s}.look{animation:look 3s ease-in-out infinite}.mini .look{animation-direction:reverse}')+
+ '@media (prefers-reduced-motion:reduce){.mini,.hero,.lids,.look{animation:none}}';
+ return '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 '+w+' '+h+'" width="'+w+'" height="'+h+'" role="img"><title>Jarvis 01</title>'+(editable?'':'<style>'+css+'</style>')+piece(false,x,y,s)+
+ (q.duo?piece(true,x+s*(.42+q.size*.0038),y+s*(.426-q.size*.0044),s*q.size/100):'')+'</svg>';
+}
+
+
+const $=id=>document.getElementById(id), fields=[['hue','色调',-170,170,'°'],['round','轮廓圆润度',0,100,'%'],['eyes','眼睛大小',68,132,'%'],['tilt','身体倾斜',-22,22,'°'],['look','视线左右',-42,42,''],['grain','颗粒感',0,100,'%'],['size','小伙伴大小',25,70,'%']];
+const key='jarvis.01.studio.v1';
+const reduced=matchMedia('(prefers-reduced-motion:reduce)');
+let mouse=null,frame=0,last=0,t=0;
+function valid(input){
+ let v={...initial};
+ for(let [name,,lo,hi] of fields)if(Number.isInteger(input[name]))v[name]=Math.max(lo,Math.min(hi,input[name]));
+ for(let name of ['motion','duo','night'])if(typeof input[name]==='boolean')v[name]=input[name];
+ if(['work','wait','sleep'].includes(input.mode))v.mode=input.mode;
+ if([0,1].includes(input.pal))v.pal=input.pal;
+ return v
+}
+try{let raw=localStorage.getItem(key);if(raw)config=valid(JSON.parse(raw))}catch{}
+if(reduced.matches)config.motion=false;
+const say=text=>$('message').innerText=text;
+for(let [name,label,lo,hi,unit] of fields){
+ let box=document.createElement('div');box.className='knob';
+ box.innerHTML='<div class="line"><label for="'+name+'">'+label+'</label><output id="v'+name+'" for="'+name+'"></output></div><input type="range" id="'+name+'" min="'+lo+'" max="'+hi+'">';
+ $(name==='size'?'companion':'knobs').appendChild(box);
+ $(name).oninput=e=>{editing=true;config[name]=Number(e.target.value);sync()};
+ $(name).onchange=()=>{editing=false;sync()};
+}
+function draw(){
+ let q=config;let c=$('large'),g=c.getContext('2d');
+ paintScene(g,c.width,c.height,q,q.motion?t:0,mouse,true,!q.duo);
+ let n=$('notch'),a=n.getContext('2d');a.clearRect(0,0,472,68);
+ a.fillStyle='#000';a.beginPath();a.moveTo(0,0);a.quadraticCurveTo(16,0,16,16);a.lineTo(16,44);
+ a.quadraticCurveTo(16,68,43,68);a.lineTo(429,68);a.quadraticCurveTo(456,68,456,44);a.lineTo(456,16);a.quadraticCurveTo(456,0,472,0);a.closePath();a.fill();
+ a.fillStyle='#1a1b22';a.beginPath();a.arc(236,33,7,0,Math.PI*2);a.fill();
+ character(a,q.duo?60:78,34,48,false,q,q.motion?t:0);
+ if(q.duo)character(a,109,36,43,true,q,q.motion?t:0);
+}
+function tick(now){
+ frame=0;if(!config.motion||document.hidden)return;
+ if(now-last>=32){t+=Math.min((now-last)/1000,.1);last=now;draw()}
+ frame=requestAnimationFrame(tick)
+}
+function sync(){
+ for(let [name,,lo,hi,unit] of fields){$(name).value=config[name];$('v'+name).textContent=config[name]+unit;$(name).style.setProperty('--v',(config[name]-lo)/(hi-lo)*100+'%')}
+ document.querySelector('[data-save="pair"]').hidden=!config.duo;
+ $('night').innerHTML=config.night?'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3M4.3 4.3l2.1 2.1M17.6 17.6l2.1 2.1M4.3 19.7l2.1-2.1M17.6 6.4l2.1-2.1"/></svg>':'<svg viewBox="0 0 24 24"><path d="M21 13a9 9 0 0 1-10-10 9 9 0 0 0 10 10Z"/></svg>';
+ $('buddy').checked=config.duo;$('companion').disabled=!config.duo;$('companion').style.opacity=config.duo?'1':'.35';
+ $('stage').classList.toggle('dark',config.night);
+ $('night').setAttribute('aria-pressed',String(config.night));
+ $('warm').setAttribute('aria-pressed',String(!!config.pal));$('cool').setAttribute('aria-pressed',String(!config.pal));
+ $('play').innerHTML='<svg viewBox="0 0 24 24">'+(config.motion?'<path d="M8 5v14M16 5v14" stroke-width="3"/>':'<path d="M6 4l13 8-13 8Z"/>')+'</svg>';
+ $('play').title=config.motion?'暂停动画':'播放动画';$('play').setAttribute('aria-label',$('play').title);
+ document.querySelectorAll('[data-mode]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.mode===config.mode)));
+ $('eyesTip').textContent=config.mode==='sleep'?'休息时闭眼，轻轻呼吸':config.motion?'移动鼠标，看看它们的眼神':'已暂停，拖动滑块调整静态图标';
+ try{localStorage.setItem(key,JSON.stringify(config))}catch{}
+ draw();if(!frame&&config.motion&&!document.hidden)frame=requestAnimationFrame(tick)
+}
+document.querySelectorAll('[data-mode]').forEach(el=>el.onclick=()=>{config.mode=el.dataset.mode;sync()});
+$('night').onclick=()=>{config.night=!config.night;sync()};
+$('play').onclick=()=>{config.motion=!config.motion;mouse=null;sync()};
+$('buddy').onchange=()=>{config.duo=$('buddy').checked;sync()};
+$('reset').onclick=()=>{config={...initial,motion:!reduced.matches};sync();say('已恢复 Jarvis 01 的配色、造型和表情。')};
+$('warm').onclick=()=>{config.pal=1;config.hue=0;sync()};
+$('cool').onclick=()=>{config.pal=0;config.hue=0;sync()};
+$('large').onpointermove=e=>{
+ if(!config.motion)return;
+ const r=e.target.getBoundingClientRect();
+ mouse=[(e.clientX-r.x)*e.target.width/r.width,(e.clientY-r.y)*e.target.height/r.height]
+};
+$('large').onpointerleave=()=>mouse=null;
+document.onvisibilitychange=()=>{if(document.hidden){cancelAnimationFrame(frame);frame=0}else sync()};
+$('copy').onclick=async()=>{
+ const text='Jarvis 01 '+JSON.stringify(config);
+ let ok=false;
+ try{await navigator.clipboard.writeText(text);ok=true}catch{}
+ if(!ok){let tmp=document.createElement('textarea');document.body.appendChild(tmp);tmp.value=text;tmp.select();try{ok=document.execCommand('copy')}catch{}tmp.remove()}
+ say(ok?'已复制当前参数。':text)
+};
+function hideMenu(){ $('menu').hidden=true;$('save').setAttribute('aria-expanded','false') }
+$('save').onclick=()=>{$('menu').hidden=!$('menu').hidden;$('save').setAttribute('aria-expanded',String(!$('menu').hidden))};
+document.addEventListener('click',e=>{if(!$('download').contains(e.target))hideMenu()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')hideMenu()});
+function download(file,blob){
+ let link=document.createElement('a');link.download=file;
+ const url=URL.createObjectURL(blob);link.href=url;document.body.appendChild(link);link.click();link.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),6000)
+}
+document.querySelectorAll('[data-save]').forEach(el=>el.onclick=()=>{
+ hideMenu();
+ const save=el.dataset.save;
+ if(save==='paths')return download('Jarvis-01.svg',new Blob([vector(config,true)],{type:'image/svg+xml'}));
+ if(save==='motion')return download('Jarvis-01-motion.svg',new Blob([vector(config)],{type:'image/svg+xml'}));
+ if(save==='json')return download('Jarvis-01.json',new Blob([JSON.stringify(config,null,2)],{type:'application/json'}));
+ const solo=save==='single'||!config.duo;
+ let c=solo?canvas(1024):canvas(1536,1024);
+ paintScene(c.getContext('2d'),c.width,c.height,config,0,null,false,solo);
+ c.toBlob(blob=>download(solo?'Jarvis-01.png':'Jarvis-01-pair.png',blob),'image/png')
+});
+$('importFile').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+ try{
+  let f=e.target.files[0];if(!f)return;if(f.size>2048)throw 0;
+  const input=JSON.parse(await f.text());if(!Number.isInteger(input.eyes)||!Number.isInteger(input.round))throw 0;
+  config=valid(input);sync();say('参数已载入。')
+ }catch{say('请选择从这里导出的 JSON 参数文件。')}finally{e.target.value=''}
+};
+sync();
+</script></body></html>

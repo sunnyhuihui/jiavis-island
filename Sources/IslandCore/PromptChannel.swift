@@ -37,7 +37,7 @@ public enum PromptChannel {
         setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&receiveTimeout,socklen_t(MemoryLayout<timeval>.size))
     }
 
-    private static func executable(_ pid: pid_t) -> URL? {
+    static func executable(_ pid: pid_t) -> URL? {
         var path = [CChar](repeating:0,count:4096)
         guard proc_pidpath(pid,&path,UInt32(path.count)) > 0 else { return nil }
         return URL(fileURLWithPath:String(cString:path)).resolvingSymlinksInPath()

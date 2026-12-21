@@ -8,6 +8,8 @@ enum Tab: String, CaseIterable { case activity = "会话", shelf = "暂存区" }
 final class IslandModel: ObservableObject {
     let library: Library
     let preview = QuickPreview()
+    let relay = TurnRelay()
+    lazy var watch = WatchHub(self)
     let artwork: Artwork
     @Published var theme: IslandTheme {
         didSet { defaults.set(theme.rawValue, forKey:"theme"); NSApp.appearance = theme.appearance }
@@ -35,17 +37,24 @@ final class IslandModel: ObservableObject {
     @Published var selected: AgentSession?
     @Published var transcript: [SessionStep] = []
     @Published var detailLimit = 40
+    @Published var hasEarlier = false
+    @Published var showTools = false
     @Published var reading = false
     @Published var pending: [AgentRequest] = []
     @Published var interactive: Bool {
         didSet {
             defaults.set(interactive,forKey:"interactive")
-            if !interactive { handoffAll() }
+            if !interactive {
+                watch.replies = false
+                handoffAll()
+            }
         }
     }
+    @Published var trusted = [String:SessionGrant]()
+    var hookInstalled: (HookInstaller.Client) -> Bool = { _ in false }
     var channelAvailable = false
     var availableHeight: CGFloat = 600
-    var inspect: (String?,Int,@escaping ([SessionStep]) -> Void) -> Void = { _,_,callback in callback([]) }
+    var inspect: (String?,Int,Bool,@escaping ([SessionStep],Bool) -> Void) -> Void = { _,_,_,callback in callback([],false) }
     var reply: (AgentDecision,@escaping (Bool) -> Void) -> Void = { _,callback in callback(false) }
     var saveRule: (ReadRule) -> Void = { _ in }
     var canSaveRule: () -> Bool = { false }
@@ -63,9 +72,11 @@ final class IslandModel: ObservableObject {
         didSet {
             defaults.set(hideProjects,forKey:"hideProjects")
             if hideProjects {
+                watch.disconnect("隐藏项目时暂停 Apple Watch。")
                 handoffAll()
                 closeDetail()
                 ephemeral.removeAll()
+                relay.clear()
             }
         }
     }
@@ -86,7 +97,7 @@ final class IslandModel: ObservableObject {
         self.library = library
         artwork = Artwork(root:library.root)
         theme = defaults.string(forKey:"theme").flatMap(IslandTheme.init(rawValue:)) ?? .system
-        mascotStyle = defaults.string(forKey:"mascotStyle").flatMap(MascotStyle.init(rawValue:)) ?? .automatic
+        mascotStyle = defaults.string(forKey:"mascotStyle").flatMap(MascotStyle.init(rawValue:)) ?? .duo
         animate = defaults.object(forKey:"animate") as? Bool ?? true
         self.defaults = defaults
         shelf = library.shelf
@@ -129,11 +140,16 @@ final class IslandModel: ObservableObject {
             .max(by: { $0.quota[0].sampledAt < $1.quota[0].sampledAt })?.quota ?? []
     }
 
-    var width: CGFloat { expanded || toast != nil || introduction != nil ? 476 : cutout + 172 }
-    var height: CGFloat { expanded ? min(availableHeight,top + (selected == nil ? 370 : 510)) : (toast == nil && introduction == nil ? top : top + 58) }
+    var width: CGFloat { expanded && selected != nil ? 548 : expanded || toast != nil || introduction != nil ? 476 : cutout + 172 }
+    var height: CGFloat { expanded ? min(availableHeight,top + (selected == nil ? 370 : 593)) : (toast == nil && introduction == nil ? top : top + 58) }
 
     func update(_ values: [AgentSession], notices: [AgentSession]) {
-        if values != sessions { sessions = values }
+        if values != sessions {
+            let previous = sessions
+            sessions = values
+            if watch.active { watch.reconcile(values) }
+            if !relay.drafts.isEmpty || !relay.results.isEmpty { relay.prune(previous:previous,current:activity) }
+        }
         let now = Date()
         if now.timeIntervalSince(lastPruned) > 3600 {
             lastPruned = now
@@ -148,11 +164,35 @@ final class IslandModel: ObservableObject {
             self.toast = nil
             resize()
         }
-        notify(notices.filter { item in !pending.contains(where:{ $0.session.id == item.id }) })
+        if !trusted.isEmpty {
+            let current = trusted.filter { id,grant in
+                activity.contains { $0.id == id && grant.matches($0) }
+            }
+            if current != trusted { trusted = current }
+        }
+        notify(notices.filter { item in
+            if pending.contains(where:{ $0.session.id == item.id }) { return false }
+            guard item.state == .waiting, item.detail != "需要你回答",
+                  let grant = trusted[item.id], grant.matches(item) else { return true }
+            // A log entry can beat the Hook to the main queue. Explicit questions
+            // and manual prompts bypass this short wait via accept(_:).
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.5) { [weak self] in
+                guard let self, !self.pending.contains(where:{ $0.session.id == item.id }),
+                      let live = self.sessions.first(where:{ $0.id == item.id }),
+                      live.state == .waiting, live.updatedAt == item.updatedAt else { return }
+                if let active = self.trusted[item.id], active.token == grant.token,
+                   active.lastApproval >= item.updatedAt - 2 { return }
+                self.notify([live])
+            }
+            return false
+        })
     }
 
     func notify(_ notices: [AgentSession]) {
         guard let item = notices.first else { return }
+        if watch.active {
+            for notice in notices where !pending.contains(where:{ $0.session.id == notice.id }) { watch.notice(notice) }
+        }
         if sound { NSSound(named: "Pop")?.play() }
         if banners && !expanded {
             introduction = nil

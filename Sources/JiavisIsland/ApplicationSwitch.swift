@@ -25,7 +25,7 @@ final class ApplicationSwitch {
         }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.promptsUserIfNeeded = false
-        workspace.openApplication(at:url, configuration:configuration) { app, error in
+        workspace.openApplication(at:url, configuration:configuration) { [weak self] app, error in
             guard app == nil || error != nil else { return }
             DispatchQueue.main.async { [weak self] in
                 if self?.generation == request { failed() }

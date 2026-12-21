@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>WKWatchOnly</key><true/>
+    <key>WKApplication</key><true/>
+    <key>NSLocalNetworkUsageDescription</key><string>仅在你选择同网连接时，用来接收已配对 Mac 的任务提醒和发送单次回复。</string>
+    <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+    <key>JarvisCloudContainer</key><string>$(JARVIS_CONTAINER)</string>
+</dict>
+</plist>

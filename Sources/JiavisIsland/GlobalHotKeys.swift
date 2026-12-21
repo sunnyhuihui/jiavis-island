@@ -55,6 +55,21 @@ final class GlobalHotKeys {
         return true
     }
 
+    /// Exposé may receive the key-up instead of the app. Re-arm the chord as
+    /// soon as one of its modifiers is released, without a debounce timer.
+    func modifiersChanged(_ flags: NSEvent.ModifierFlags) {
+        guard !pressed.isEmpty else { return }
+        pressed = pressed.filter { id in
+            guard let entry = registered[id] else { return false }
+            return flags.isSuperset(of:entry.key.flags)
+        }
+    }
+
+    func released(_ code: UInt16) {
+        guard !pressed.isEmpty else { return }
+        pressed = pressed.filter { registered[$0]?.key.code != code }
+    }
+
     func stop() {
         retain([])
         if let handler { RemoveEventHandler(handler); self.handler = nil }

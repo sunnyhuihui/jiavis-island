@@ -238,6 +238,8 @@ try fixture("On-demand activity reads and private content filtering") { root in
     let codexSteps = reader.steps(for:"codex:test")
     check(codexSteps.map(\.kind) == [.user,.tool,.result,.assistant], "visible user, tool and reply")
     check(codexSteps[1].text.contains("swift test"), "command overview")
+    check(reader.steps(for:"codex:test",limit:2,includeTools:false).map(\.kind) == [.user,.assistant],
+          "tool steps cannot crowd out messages before paging")
     let clSteps = reader.steps(for:"claude:cl")
     check(clSteps.map(\.kind) == [.user,.assistant,.tool], "Claude content blocks")
     let wbSteps = reader.steps(for:"workbuddy:wb")
@@ -584,6 +586,7 @@ try fixture("Long-running Codex turn with a distant start") { root in
     for _ in 0..<2304 { data.append(block) }
     try data.write(to:log)
     let active = reader.poll(now:now)[0]
+    check(active.turnID == "active","carry the active turn ID for targeted controls")
     check(active.clockText(at:now) == "已用 1:30:00", "recover the active start beyond 16 MiB")
     check(reader.bytesRead < 4 * 1024 * 1024, "skip the middle of the same turn")
     let before = reader.bytesRead
@@ -591,7 +594,9 @@ try fixture("Long-running Codex turn with a distant start") { root in
     check(reader.bytesRead == before, "long turn idle reads")
     let next = try message("turn_started","next",at:4)
     try append(next + Data(repeating:97,count:600*1024) + Data([10]) + message("item_completed","next",at:6),to:log)
-    check(reader.poll(now:now+7, changed:[log])[0].startedAt == now+4, "a write burst can contain a new start")
+    let advanced = reader.poll(now:now+7, changed:[log])[0]
+    check(advanced.turnID == "next","a previous turn ID is never reused")
+    check(advanced.startedAt == now+4, "a write burst can contain a new start")
     try (message("task_started","old",at:-5400) + Data(repeating:97,count:600*1024) + Data([10]) + note)
         .write(to:log, options:.atomic)
     check(reader.poll(now:now,changed:[log])[0].startedAt == nil, "never borrow a different turn's start")
@@ -722,4 +727,187 @@ check(actions[19] == nil, "no interception of unbound keys")
 check(OptionAction.map([18],direct:false,windows:true) == [50:.windows], "independent App Exposé")
 check(OptionAction.map(keys,direct:true,windows:false)[50] == .target(50), "restore custom grave binding")
 check(OptionAction.map(keys,direct:false,windows:false).isEmpty, "all shortcuts can be released")
+try fixture("Rich conversation and attachment parsing") { root in
+    let file = root.appendingPathComponent("report 计划.html")
+    let body = """
+    # 本次提交
+
+    请看 **说明** 和 [链接](https://example.org)
+    [验收报告](\(root.path)/report%20计划.html) · [目录](\(root.path)/文件 (2))
+    ![进度](./chart.png)
+    <p>已完成 <strong>测试</strong></p><script>forbidden()</script>
+    <a href="https://example.org/ok">在线说明</a>
+    <oai-mem-citation>
+    <citation_entries>private trace</citation_entries>
+    </oai-mem-citation>
+    """
+    let step = SessionStep(.assistant,body)
+    let blocks = MessageDocument(step,cwd:root.path).blocks
+    check(!step.text.contains("private trace"),"no internal citation envelopes")
+    check(blocks.contains(.heading(1,"本次提交")),"title structure")
+    check(blocks.contains(.resource("验收报告",file,false)),"local file with CJK and escaped space")
+    check(blocks.contains(.resource("目录",root.appendingPathComponent("文件 (2)"),false)),"balanced paths")
+    check(blocks.contains(.resource("进度",root.appendingPathComponent("chart.png"),true)),"relative image")
+    check(!String(describing:blocks).contains("forbidden"),"script excluded")
+    check(String(describing:blocks).contains("**测试**"),"HTML emphasis")
+    check(MessageDocument.url("file://server.share/secret",cwd:root.path) == nil,"no remote file scheme")
+    check(MessageDocument.url("javascript:alert(1)",cwd:root.path) == nil,"no active URLs")
+    check(MessageDocument.url("https://example.com/guide",cwd:nil)?.host == "example.com","web link")
+    check(MessageDocument.url("https://user:pass@example.com",cwd:nil) == nil,"disallow inline credentials")
+    let code = MessageDocument(SessionStep(.assistant,"```swift\n[a](./unchanged.swift)\n```"),cwd:root.path).blocks
+    check(code == [.code("swift","[a](./unchanged.swift)")],"code stays literal")
+    let table = MessageDocument(SessionStep(.assistant,"|任务|结果|\n|---|---|\n|检查|成功|"),cwd:nil)
+    check(table.blocks == [.table([["任务","结果"],["检查","成功"]])],"Markdown table")
+    let snippet = String(repeating:"好",count:5400)
+    check(SessionStep(.assistant,snippet).text == snippet, "long answer survives")
+    check(!SessionStep(.assistant,"<oai-mem-citation>\nprivate").text.contains("private"),"partial citation envelope")
+}
+
+try fixture("Current Codex and WorkBuddy message envelopes") { root in
+    let reader = ActivityReader(home:root)
+    for dir in reader.locations { try LocalData.ensure(dir) }
+    let log = reader.locations[0].appendingPathComponent("rollout-desktop.jsonl")
+    let buddy = reader.locations[2].appendingPathComponent("desktop.jsonl")
+    func completed(_ kind: String, _ parts: [[String:Any]], phase: String = "final_answer") throws -> Data {
+        let item: [String:Any] = ["type":kind,"content":parts,"phase":phase]
+        return try record("event_msg",["payload":["type":"item_completed","turn_id":"turn-1","item":item]])
+    }
+    var d = try record("session_meta",["payload":["id":"desktop","cwd":root.path]])
+    let input = "# Files mentioned by the user:\n## test.png: /tmp/test.png\n\n## My request:\n检查这份报告。"
+    d.append(try completed("UserMessage",[["type":"text","text":input],["type":"local_image","path":"/tmp/test.png"]]))
+    d.append(try record("response_item",["payload":["type":"message","role":"user","content":[["type":"input_text","text":"never show"]]]]))
+    d.append(try completed("Reasoning",[["type":"Text","text":"never show"]]))
+    d.append(try completed("AgentMessage",[["type":"Text","text":"never show"]],phase:"analysis"))
+    d.append(try completed("AgentMessage",[["type":"Text","text":"处理中"]], phase:"commentary"))
+    let tool = try record("response_item",["payload":["type":"function_call_output","output":String(repeating:"x",count:5000)]])
+    for _ in 0..<450 { d.append(tool) }
+    d.append(try completed("AgentMessage",[["type":"Text","text":"结果已就绪"]]))
+    d.append(try record("response_item",["payload":["type":"message","role":"assistant","content":[["type":"output_text","text":"结果已就绪"]]]]))
+    try d.write(to:log)
+    let content: [[String:Any]] = [["type":"file","filename":"报告","path":"./report.html"],["type":"image_url","image_url":["url":"data:image/png;base64,QUJD"]]]
+    try record("message",["role":"assistant","content":content]).write(to:buddy)
+    _ = reader.poll(now:now)
+    let steps = reader.steps(for:"codex:desktop",includeTools:false)
+    check(steps.map(\.text) == ["检查这份报告。","处理中","结果已就绪"],"completed messages, no duplicate envelope, long hidden tool burst")
+    check(steps.first?.attachments == [.link("","/tmp/test.png",true)],"structured local image")
+    let wb = reader.steps(for:"workbuddy:desktop",includeTools:false)
+    check(wb.first?.kind == .assistant && wb.first?.text.isEmpty == true,"attachment-only assistant event")
+    check(wb.first?.attachments == [.link("报告","./report.html",false),.bytes("",Data("ABC".utf8))],"typed file and image")
+    check(reader.steps(for:"codex:desktop",limit:2,includeTools:true).map(\.kind) == [.result,.assistant],"optional tools remain available")
+    let page = TranscriptPage()
+    check(reader.steps(for:"codex:desktop",includeTools:false,page:page) == steps,"initial page")
+    let before = page.bytesRead
+    let line = try completed("AgentMessage",[["type":"Text","text":"新增一条"]])
+    try append(line,to:log)
+    _ = reader.poll(now:now,changed:[log])
+    let advanced = reader.steps(for:"codex:desktop",includeTools:false,page:page)
+    check(advanced.last?.text == "新增一条" && advanced.dropLast() == steps[...],"incremental public entries")
+    check(page.bytesRead == before + UInt64(line.count),"an update only reads the appended bytes")
+    let replaced = try record("session_meta",["payload":["id":"desktop","cwd":root.path]]) + line
+    try replaced.write(to:log,options:.atomic)
+    _ = reader.poll(now:now,changed:[log])
+    check(reader.steps(for:"codex:desktop",includeTools:false,page:page).count == 1,"new inode evicts page")
+}
+
+try fixture("HTML structure, source and oversized input") { root in
+    let content = """
+    <h2>交付内容</h2><table><tr><th>项目</th><th>状态</th></tr>
+    <tr><td>预览</td><td>完成</td></tr></table>
+    <pre><code class="language-html">&lt;h2&gt;示例&lt;/h2&gt;
+      &lt;br&gt;</code></pre>
+    <hr><img src="./screen.png" alt="示例截图"/>
+    <script>
+
+    hiddenScript()
+    </script>
+    """
+    let page = MessageDocument(SessionStep(.assistant,content),cwd:root.path).blocks
+    check(page.contains(.heading(2,"交付内容")),"HTML heading level")
+    check(page.contains(.table([["项目","状态"],["预览","完成"]])),"HTML table")
+    check(page.contains(.code("html","<h2>示例</h2>\n  <br>")),"literal HTML code")
+    check(page.contains(.separator),"HTML divider")
+    check(page.contains(.resource("示例截图",root.appendingPathComponent("screen.png"),true)),"HTML image alt")
+    check(!String(describing:page).contains("hiddenScript"),"multiline script excluded")
+    let wide = "a|" + String(repeating:"b|",count:400) + "\n|--|--|\n"
+    check(!MessageDocument(SessionStep(.assistant,wide),cwd:nil).blocks.contains {
+        if case .table = $0 { return true }
+        return false
+    },"wide tables stay bounded")
+    let raw = String(repeating:"[",count:12000) + "]xxx[方案](./a.md)"
+    let malformed = MessageDocument(SessionStep(.assistant,raw),cwd:root.path).blocks
+    check(malformed.contains(.resource("方案",root.appendingPathComponent("a.md"),false)),"malformed prefix still resolves next link")
+    check(MessageDocument.url("file://"+root.path+"/report%20%E8%AE%A1%E5%88%92.html#L33",cwd:nil) == root.appendingPathComponent("report 计划.html"),"file URI with line anchor")
+}
+
+try fixture("Watch · least disclosure, scope, deadlines and stale clicks") { root in
+    func hook(_ input: [String:Any], tool: String = "Bash", provider: String = "codex",
+              cwd: String? = nil) -> AgentRequest {
+        AgentRequest.hook(provider:provider,event:nil,row:[
+            "hook_event_name":"PermissionRequest","session_id":"do-not-sync","tool_name":tool,
+            "cwd":cwd ?? "/private/path/Jarvis","tool_input":input
+        ])!
+    }
+    for ip in ["192.168.1.43","172.16.10.1","172.31.255.1","10.18.9.19"] {
+        check(NearbyWatch.isPrivate(ip),"valid private address")
+    }
+    for ip in ["example.com","172.32.10.1","172.15.15.14","192.168.0.1:8000","8.8.8.8","192.168.1.001",
+               "169.254.12.1","192.168.0.1/","10.0.a.1.2","10.0.0.4/24","10.0.0.4\n"] {
+        check(!NearbyWatch.isPrivate(ip),"reject destination: " + ip)
+    }
+    let request = hook(["command":"git status --short"])
+    let card = WristPolicy.request(request,allowReplies:true,showProject:true)
+    let once = WristChoice(card.id,.once)
+    check(card.kind == .approval && card.agent == "Codex" && card.project == "Jarvis","minimal watch card")
+    let payload = try JSONEncoder().encode(card)
+    let json = String(decoding:payload,as:UTF8.self)
+    check(!json.contains("do-not-sync") && !json.contains("/private") && !json.contains("cwd"),"no session or full paths")
+    try check(JSONDecoder().decode(WristEvent.self,from:payload) == card,"wire format")
+    check(WristPolicy.decision(once,event:card,request:request)?.action == .once,"allow only once")
+    check(WristPolicy.decision(.init(card.id,.deny),event:card,request:request)?.action == .deny,"cancel this operation")
+    check(WristPolicy.decision(once,event:card,request:request,now:card.deadline) == nil,"deadline is exclusive")
+    check(WristPolicy.decision(.init(UUID(),.once),event:card,request:request) == nil,"wrong ID")
+    check(WristPolicy.decision(once,event:card,request:hook(["command":"pwd"])) == nil,"no cross-request match")
+    var answered = card
+    answered.result = .allowed
+    check(WristPolicy.decision(once,event:answered,request:request) == nil,"no replay")
+    for restricted in [WristPolicy.request(request,allowReplies:false,showProject:true),
+                       WristPolicy.request(request,allowReplies:true,showProject:false)] {
+        check(restricted.kind == .attention && restricted.summary.isEmpty,"no opaque approval")
+        check(WristPolicy.decision(once,event:restricted,request:request) == nil,"read only")
+    }
+    for invalid in [hook(["command":"git status\npwd"]), hook(["command":"ls","other":"secret"]),
+                    hook(["command":"sudo ls"]), hook(["command":"pwd"],cwd:"/project/.secret"),
+                    hook(["command":"pwd"],tool:"Edit"),hook(["cmd":"git status ; echo token"]),
+                    hook(["command":"date"]),hook(["command":"git status"],cwd:"/a/\u{202E}evil")] {
+        let item = WristPolicy.request(invalid,allowReplies:true,showProject:true)
+        check(item.kind == .attention && item.summary.isEmpty,"unknown or sensitive actions must stay on Mac")
+    }
+    let dir = root.appendingPathComponent("Island")
+    try LocalData.ensure(dir)
+    let file = dir.appendingPathComponent("guide.md")
+    try Data("Version 1".utf8).write(to:file)
+    let read = hook(["file_path":file.path],tool:"Read",provider:"claude",cwd:dir.path)
+    let document = WristPolicy.request(read,allowReplies:true,showProject:true)
+    check(document.summary == "读取 guide.md" && document.kind == .approval,"relative document only")
+    check(WristPolicy.decision(.init(read.id,.once),event:document,request:read) != nil,"unchanged document")
+    try Data("Version 2".utf8).write(to:file)
+    check(WristPolicy.decision(.init(read.id,.once),event:document,request:read) == nil,"revalidate on Mac before replying")
+    var state = request.session
+    state.provider = "private-project"
+    state.state = .failed
+    let notice = WristPolicy.notice(state,showProject:false)!
+    check(notice.kind == .failed && notice.agent == "Agent" && notice.project.isEmpty,"minimal failure")
+    state.state = .working
+    check(WristPolicy.notice(state,showProject:true) == nil,"no progress spam")
+    check(WristEvent.visible([notice,card],at:Date()).first?.id == card.id,"pending first")
+    check(WristEvent.visible([notice,card],at:card.deadline) == [notice],"hide stale")
+    check(WristEvent.visible([notice,answered],at:notice.deadline).isEmpty,"expire recent activity")
+    let invalid = WristEvent(kind:.approval,agent:"Codex",created:card.created+4,deadline:card.created+2)
+    check(!invalid.canRespond(at:card.created),"an inverted interval is never actionable")
+    check(WristEvent.visible([invalid],at:card.created).isEmpty,"do not construct an invalid countdown range")
+    rejects("no persistent approval action") {
+        _ = try JSONDecoder().decode(WristChoice.self,from:Data("{\"id\":\"\(card.id)\",\"action\":\"remember\"}".utf8))
+    }
+}
+
 print("✓ Single modifier taps, chords and cancellation\nPASS · \(count) checks")

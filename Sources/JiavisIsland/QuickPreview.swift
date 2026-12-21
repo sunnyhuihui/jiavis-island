@@ -17,7 +17,7 @@ final class QuickPreview: NSObject, NSWindowDelegate {
         panel.title = url.lastPathComponent
         panel.delegate = self
         panel.minSize = NSSize(width: 300, height: 200)
-        panel.level = .floating
+        panel.level = NSWindow.Level(rawValue:NSWindow.Level.statusBar.rawValue + 2)
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         guard let view = QLPreviewView(frame: NSRect(origin: .zero, size: size), style: .normal) else { return }
         panel.contentView = view

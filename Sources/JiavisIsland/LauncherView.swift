@@ -4,12 +4,38 @@ import IslandCore
 import UniformTypeIdentifiers
 
 enum DropReader {
-    static let key = "app.jiavis.island.binding"
     static let types = [UTType.fileURL.identifier, UTType.url.identifier]
+
+    static func bind(_ providers: [NSItemProvider], to code: UInt16, model: Launcher) -> Bool {
+        guard !providers.isEmpty, providers.count <= Keyboard.keys.count else {
+            model.message = "一次最多拖入 47 项"
+            return false
+        }
+        var entries = Array<LinkTarget?>(repeating:nil,count:providers.count)
+        var remaining = entries.count
+        for (index,provider) in providers.enumerated() {
+            read([provider]) { result in
+                guard remaining > 0 else { return }
+                switch result {
+                case .success(let target): entries[index] = target
+                case .failure(let error):
+                    remaining = 0
+                    model.message = error.localizedDescription
+                    return
+                }
+                remaining -= 1
+                if remaining == 0 { model.acceptDrop(entries.compactMap { $0 },at:code) }
+            }
+        }
+        return true
+    }
 
     static func read(_ providers: [NSItemProvider], completion: @escaping (Result<LinkTarget, Error>) -> Void) {
         for provider in providers {
-            guard let type = types.first(where: { provider.hasItemConformingToTypeIdentifier($0) }) else { continue }
+            guard let type = types.first(where: { provider.hasItemConformingToTypeIdentifier($0) }) else {
+                completion(.failure(ShortcutError.invalidURL))
+                continue
+            }
             provider.loadItem(forTypeIdentifier: type, options: nil) { data, _ in
                 let url = (data as? URL) ?? (data as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
                     ?? (data as? String).flatMap { URL(string: $0) }
@@ -61,7 +87,7 @@ struct LauncherView: View {
     private var header: some View {
         ZStack {
             HStack(spacing: 10) {
-                Mascot(book:model.artwork, size:30)
+                JarvisLogo(book:model.artwork,size:31)
                 Text("jiavis-island").font(.system(size: 17, weight: .semibold, design: .rounded))
                 Spacer()
                 if !model.searching {
@@ -98,7 +124,7 @@ struct LauncherView: View {
                     ForEach(Keyboard.rows[row], id: \.self) { code in
                         KeyCap(model: model, code: code)
                     }
-                }.padding(.leading, [0, 0.33, 0.65, 1.13][row] * (model.side + model.gap))
+                }.padding(.leading, Launcher.rowOffsets[row] * (model.side + model.gap))
             }
         }
     }
@@ -111,6 +137,9 @@ struct LauncherView: View {
                 IconButton("xmark", "知道了") { model.message = "" }
             } else if model.searching {
                 KeyHint("↑ ↓"); Text("选择"); KeyHint("↩"); Text("打开")
+            } else if let key = model.dropTarget {
+                KeyHint(Keyboard.keys[key] ?? "")
+                Text(model.bindings[key] == nil ? "松开移到这里" : "松开互换两个键位").foregroundStyle(Color.jade)
             } else if let key = model.hovered {
                 let direct = !model.editing && model.optionActions[key] != nil
                 KeyHint((direct ? "⌥ " : "") + (Keyboard.keys[key] ?? ""))
@@ -124,10 +153,10 @@ struct LauncherView: View {
                 } else { Text("点击选择应用、文件、文件夹或网页") }
             } else {
                 Circle().fill(Color.jade).frame(width: 6, height: 6)
-                if model.editing { Text("点按键帽修改绑定，拖动图标交换位置") }
+                if model.editing { Text("从访达拖入应用，拖动键帽互换 · 编辑时窗口保持在前") }
                 else if model.optionActions.values.contains(where: { $0 != .windows }) {
                     KeyHint("⌥ + 键位")
-                    Text("直接打开，再按隐藏应用  ·  右键编辑")
+                    Text("直达 / 隐藏  ·  拖入应用或拖动换位")
                 } else { Text("按键启动  ·  右键编辑  ·  拖入文件绑定") }
             }
             Spacer(minLength: 12)
@@ -242,7 +271,7 @@ private struct KeyCap: View {
         side = model.side
         selected = model.pickerKey == code
         editing = model.editing
-        hover = model.hovered == code
+        hover = (model.dropTarget ?? model.hovered) == code
         shelf = model.library.shelf
         overview = item == nil && !editing && model.optionActions[code] == .windows
         windowCount = overview ? model.windowCount : nil
@@ -263,7 +292,9 @@ private struct KeyCap: View {
                 else if !over && model.hovered == code { model.hovered = nil }
             }
             .contextMenu { bindingMenu }
-            .onDrop(of: [DropReader.key] + DropReader.types, isTargeted: $dropping, perform: drop)
+            .onDrop(of: DropReader.types, isTargeted:$dropping) { items in
+                DropReader.bind(items,to:code,model:model)
+            }
             .help(overview ? "显示当前应用的所有窗口  ⌥ " + label : item.map { $0.title + " · " + $0.subtitle } ?? "绑定到 " + label)
             .accessibilityElement(children: .ignore).accessibilityLabel(overview ? "当前应用窗口" : label + " " + (item?.title ?? "未绑定"))
             .accessibilityValue(windowCount.map { "当前桌面 \($0) 个窗口" } ?? "")
@@ -294,35 +325,18 @@ private struct KeyCap: View {
         }
     }
 
-    private func drop(_ items: [NSItemProvider]) -> Bool {
-        if let source = items.first(where: { $0.hasItemConformingToTypeIdentifier(DropReader.key) }) {
-            source.loadDataRepresentation(forTypeIdentifier: DropReader.key) { data, _ in
-                guard let data, let from = UInt16(String(decoding: data, as: UTF8.self)) else { return }
-                DispatchQueue.main.async {
-                    if let target = model.bindings[from] { model.bind(target, key: code, from: from) }
-                }
-            }
-        } else {
-            DropReader.read(Array(items.prefix(1))) { result in
-                switch result {
-                case .success(let target): model.bind(target, key: code)
-                case .failure(let error): model.message = error.localizedDescription
-                }
-            }
-        }
-        return !items.isEmpty
-    }
-
+    // Internal moves stay in this keyboard. No delayed pasteboard round trip,
+    // exported key identifiers or dependence on Option changing copy semantics.
     @ViewBuilder private var content: some View {
         if item != nil {
-            cap.onDrag {
-                let provider = NSItemProvider()
-                provider.registerDataRepresentation(forTypeIdentifier: DropReader.key, visibility: .ownProcess) { done in
-                    done(Data(String(code).utf8), nil)
-                    return nil
+            cap.highPriorityGesture(DragGesture(minimumDistance:5)
+                .onChanged { event in
+                    let next = model.dropKey(from:code,point:event.location)
+                    if model.dropTarget != next { model.dropTarget = next }
                 }
-                return provider
-            }
+                .onEnded { event in
+                    model.move(from:code,to:model.dropKey(from:code,point:event.location))
+                })
         } else { cap }
     }
 

@@ -98,13 +98,14 @@ public struct ModifierTap {
 }
 
 public enum ShortcutError: Error, LocalizedError {
-    case invalidURL, missing, invalidKey, corruptData, full
+    case invalidURL, missing, invalidKey, corruptData, full, insufficientKeys
     public var errorDescription: String? {
         switch self {
         case .invalidURL: return "请填写有效的 HTTP 或 HTTPS 网址。"
         case .missing: return "找不到原文件，请重新选择。"
         case .invalidKey: return "请选择键盘上的有效键位。"
         case .corruptData: return "配置读取失败。已保留原文件，请在设置中查看数据目录。"
+        case .insufficientKeys: return "空键不足，未更改现有绑定。"
         case .full: return "暂存区已满（100 项），请先移除部分引用。"
         }
     }
@@ -263,6 +264,26 @@ public final class Library {
             next[from] = bindings[key]
         }
         next[key] = target
+        try storeBindings(next)
+    }
+
+    /// An explicit target can be replaced. A multi-file drop only uses free
+    /// keys after it. Stage all changes before writing a single atomic file.
+    public func bindDrop(_ entries: [LinkTarget], startingAt code: UInt16) throws {
+        guard !invalidBindings else { throw ShortcutError.corruptData }
+        let layout = Array(Keyboard.rows.joined())
+        guard let i = layout.firstIndex(of:code), !entries.isEmpty else { throw ShortcutError.invalidKey }
+        let free = (layout.dropFirst(i+1) + layout.prefix(i)).filter {
+            bindings[$0] == nil && $0 != Keyboard.grave
+        }
+        guard entries.count <= free.count+1 else { throw ShortcutError.insufficientKeys }
+        var next = bindings
+        for (key,entry) in zip([code] + free, entries) { next[key] = entry }
+        try storeBindings(next)
+    }
+
+    private func storeBindings(_ next: [UInt16: LinkTarget]) throws {
+        guard next != bindings else { return }
         try LocalData.save(next, at: root.appendingPathComponent("Bindings.json"))
         bindings = next
     }

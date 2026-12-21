@@ -6,7 +6,7 @@ import UserNotifications
 import IslandCore
 
 private enum Page: String, CaseIterable {
-    case general = "工作台", appearance = "外观与图标", launch = "快速启动", agents = "接入 Agent", rules = "自动确认", about = "关于"
+    case general = "工作台", appearance = "外观与图标", launch = "快速启动", agents = "接入 Agent", rules = "自动确认", watch = "Apple Watch", about = "关于"
     var icon: String {
         switch self {
         case .general: return "menubar.rectangle"
@@ -14,6 +14,7 @@ private enum Page: String, CaseIterable {
         case .appearance: return "paintpalette"
         case .agents: return "terminal"
         case .rules: return "checkmark.shield"
+        case .watch: return "applewatch"
         case .about: return "info.circle"
         }
     }
@@ -112,6 +113,7 @@ final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
             let backup = try installer.set(client, enabled: adding)
             installed = Set(HookInstaller.Client.allCases.filter { installer.installed($0) })
             if sendsReplies { model.interactive = true }
+            if !adding { model.trusted = model.trusted.filter { $0.value.provider != client.title } }
             feedback = client == .codex && adding ? "请在 Codex 的 /hooks 中审阅并信任本次接入。" : "已更新，重启客户端后生效。"
             if backup != nil { feedback += "原配置已备份为 .bak。" }
         } catch { showError(error) }
@@ -187,6 +189,7 @@ struct PreferencesView: View {
                         case .appearance: AppearancePage(model:model,book:model.artwork)
                         case .agents: agents
                         case .rules: rules
+                        case .watch: WatchPage(model:model,hub:model.watch) { prefs.page = .agents }
                         case .about: about
                         }
                         if !prefs.feedback.isEmpty { note(prefs.feedback, tint: .jade) }
@@ -336,14 +339,14 @@ struct PreferencesView: View {
         Group {
             group {
                 HStack(spacing: 12) {
-                    Mascot(book:model.artwork,size:49,active:model.animate)
+                    JarvisLogo(book:model.artwork,size:54,active:model.animate)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("jiavis-island").font(.system(size: 19, weight: .semibold, design: .rounded))
                         note("贾维斯刘海工作台 · " + prefs.version)
                     }
                 }
                 Text("本地运行，无需登录。").fontWeight(.medium)
-                note("应用不会上传会话、文件或按键。暂存区保存文件引用。会话状态取自 Agent 日志和本机事件，实际执行结果请以客户端为准。")
+                note("会话正文、文件和按键留在本机。Apple Watch 连接需主动开启，只同步提醒与必要的审批信息。执行结果以客户端为准。")
             }
             group {
                 Button("打开数据目录") { NSWorkspace.shared.open(model.library.root) }

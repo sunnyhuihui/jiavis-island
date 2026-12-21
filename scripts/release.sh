@@ -9,7 +9,9 @@ stage="$(mktemp -d "$PWD/.build/release.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 app="dist/jiavis-island.app"
 for exe in "$app/Contents/MacOS/jiavis-island" "$app/Contents/Helpers/jiavis"; do
-    lipo "$exe" -verify_arch arm64 x86_64
+    # Some toolchains treat a second architecture as a second input file.
+    lipo "$exe" -verify_arch arm64
+    lipo "$exe" -verify_arch x86_64
 done
 mkdir -p "$stage/volume" "$stage/$name"
 ditto --norsrc --noextattr "$app" "$stage/volume/jiavis-island.app"
@@ -22,6 +24,12 @@ ditto -x -k "$stage/$name-universal.zip" "$stage/extracted"
 codesign --verify --strict --deep "$stage/extracted/jiavis-island.app"
 "$stage/extracted/jiavis-island.app/Contents/Helpers/jiavis" --help >/dev/null
 cp -R .github .gitignore Package.swift README.md LICENSE Makefile Resources Sources Tests docs integrations scripts "$stage/$name/"
+mkdir "$stage/$name/Watch"
+cp -R Watch/*.swift Watch/*.plist Watch/*.entitlements Watch/*.xcprivacy Watch/Assets.xcassets Watch/Tests "$stage/$name/Watch/"
+project=Watch/JarvisWatch.xcodeproj
+mkdir -p "$stage/$name/$project/xcshareddata/xcschemes"
+cp "$project/project.pbxproj" "$stage/$name/$project/"
+cp "$project/xcshareddata/xcschemes/JarvisWatch.xcscheme" "$stage/$name/$project/xcshareddata/xcschemes/"
 find "$stage/$name" \( -name .DS_Store -o -name '*.pyc' -o -name __pycache__ \) -delete
 ditto -c -k --norsrc --noextattr --keepParent "$stage/$name" "$stage/$name-source.zip"
 mv "$stage/$name"-{universal.dmg,universal.zip,source.zip} dist/

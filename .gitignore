@@ -3,5 +3,13 @@
 dist/
 .DS_Store
 *.xcuserstate
+xcuserdata/
+project.xcworkspace/
+DerivedData/
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.p8
+*.xcarchive/
 __pycache__/
 *.pyc

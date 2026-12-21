@@ -6,7 +6,10 @@ struct SessionDetail: View {
     let item: AgentSession
     @State private var follow = true
     @State private var seeHistory = false
-    private var messages: [SessionStep] { model.transcript + (model.ephemeral[item.id] ?? []) }
+    private var messages: [SessionStep] {
+        let all = model.transcript + (model.ephemeral[item.id] ?? [])
+        return model.showTools ? all : all.filter { $0.kind != .tool && $0.kind != .result }
+    }
     private var requests: [AgentRequest] { model.pending.filter { $0.session.id == item.id } }
 
     var body: some View {
@@ -25,7 +28,17 @@ struct SessionDetail: View {
                 }
                 Spacer(minLength:2)
                 SessionClock(item:item)
-                IconButton("arrow.up.right.square","返回会话或打开项目目录") { model.jump(item) }
+                if SessionGrant.client(item) != nil {
+                    if let count = model.trustCount(item) {
+                        Button { model.endTrust(item) } label: {
+                            Label("托管 \(count)",systemImage:"checkmark.shield.fill").foregroundStyle(Color.jade)
+                                .font(.system(size:11,weight:.medium))
+                        }.buttonStyle(.plain).help("停止托管，恢复逐次确认")
+                    } else {
+                        IconButton("shield","开启本次会话托管") { model.toggleTrust(item) }
+                    }
+                }
+                IconButton("arrow.up.forward","返回会话或打开项目目录") { model.jump(item) }
             }.lineLimit(1).frame(height:61).padding(.horizontal,21)
             Divider().overlay(Color.line).padding(.horizontal,23)
             if let request = requests.first, !seeHistory {
@@ -51,9 +64,19 @@ struct SessionDetail: View {
                     }.font(.system(size:12)).padding(.horizontal,26).padding(.top,12)
                 }
                 timeline
+                if item.isLive, DesktopTurn.bundle(item) != nil {
+                    TurnComposer(item:item,model:model,relay:model.relay).id(item.id)
+                }
             }
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
             .onChange(of:requests.first?.id) { _ in seeHistory = false }
+    }
+
+    private func followTail(_ proxy: ScrollViewProxy) {
+        guard follow else { return }
+        DispatchQueue.main.async {
+            if follow && model.selected?.id == item.id { proxy.scrollTo("tail",anchor:.bottom) }
+        }
     }
 
     private var timeline: some View {
@@ -62,8 +85,8 @@ struct SessionDetail: View {
                 LazyVStack(alignment:.leading,spacing:13) {
                     if model.reading {
                         ProgressView().controlSize(.small).frame(maxWidth:.infinity)
-                    } else if model.transcript.count >= model.detailLimit && model.detailLimit < 160 {
-                        Button("加载更早消息") {
+                    } else if model.detailLimit < 160 && model.hasEarlier {
+                        Button("查看更早消息") {
                             follow = false
                             model.loadDetail(limit:160)
                         }.buttonStyle(.plain).foregroundStyle(Color.ocean).frame(maxWidth:.infinity)
@@ -78,17 +101,28 @@ struct SessionDetail: View {
                         }.frame(maxWidth:.infinity).padding(.top,70)
                     }
                     ForEach(Array(messages.enumerated()),id:\.offset) { _,entry in
-                        MessageLine(entry:entry,name:item.provider)
+                        MessageLine(entry:entry,name:item.provider,model:model,cwd:item.cwd)
                     }
-                    Color.clear.frame(height:1).id("tail")
-                }.padding(.horizontal,26).padding(.top,14).padding(.bottom,6)
+                    Color.clear.frame(height:7).id("tail")
+                }.padding(.horizontal,26).padding(.top,14)
+                    // Measure the laid out stack instead of the size of the viewport.
+                    .background(GeometryReader { geometry in
+                        Color.clear.onAppear { followTail(proxy) }
+                            .onChange(of:geometry.size.height) { _ in followTail(proxy) }
+                    })
             }
-            .onAppear { if follow { proxy.scrollTo("tail",anchor:.bottom) } }
-            .onChange(of:messages.last) { _ in if follow { proxy.scrollTo("tail",anchor:.bottom) } }
+            // Heights settle after the panel opens and again as thumbnails arrive.
+            .onChange(of:messages.last) { _ in followTail(proxy) }
             Divider().overlay(Color.line).padding(.horizontal,22)
             HStack(spacing:6) {
-                Image(systemName:"lock")
-                Text("仅在本机显示 · 最近 \(messages.count) 条")
+                Button {
+                    model.showTools.toggle()
+                    model.loadDetail(limit:model.detailLimit)
+                } label: {
+                    Label(model.showTools ? "隐藏工具" : "显示工具",systemImage:"terminal")
+                        .foregroundStyle(model.showTools ? Color.jade : Color.muted)
+                }.buttonStyle(.plain).help("仅影响当前打开的会话")
+                Text("·  \(messages.count) 条")
                 Spacer()
                 Button {
                     follow.toggle()
@@ -105,6 +139,8 @@ struct SessionDetail: View {
 private struct MessageLine: View {
     let entry: SessionStep
     let name: String
+    let model: IslandModel
+    let cwd: String?
 
     private var style: (String,String,Color) {
         switch entry.kind {
@@ -131,11 +167,14 @@ private struct MessageLine: View {
                             .font(.system(size:10)).foregroundStyle(Color.muted)
                     }
                 }.padding(.top,3)
-                Text(verbatim:entry.text).textSelection(.enabled).lineSpacing(3)
-                    .font(.system(size:compact ? 12 : 13,design:compact ? .monospaced : .default))
-                    .fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)
-                    .padding(compact ? 9 : 0)
-                    .background(compact ? Color.wash : .clear,in:RoundedRectangle(cornerRadius:9))
+                if compact {
+                    Text(verbatim:entry.text).textSelection(.enabled)
+                        .font(.system(size:12,design:.monospaced)).lineSpacing(2)
+                        .fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)
+                        .padding(9).background(Color.wash,in:RoundedRectangle(cornerRadius:9))
+                } else {
+                    MessageBody(step:entry,cwd:cwd,model:model).equatable()
+                }
             }
         }
     }
