@@ -35,7 +35,6 @@ public final class ActivityReader {
     private struct Log {
         var session: AgentSession
         var child: String?
-        var turnID: String?
         var offset: UInt64 = 0
         var seenSize: UInt64 = 0  // Includes incomplete records after the last newline.
         var inode: UInt64 = 0
@@ -53,7 +52,7 @@ public final class ActivityReader {
 
     /// Only an indexed, still-identical file may supply the selected conversation.
     /// Never follow a path supplied by a hook or persist the returned text.
-    public func steps(for id: String, limit: Int = 40) -> [SessionStep] {
+    public func steps(for id: String, limit: Int = 40, includeTools: Bool = true, page: TranscriptPage? = nil) -> [SessionStep] {
         let matches = files.filter { $0.value.session.id == id }
         guard matches.count == 1, let (url,log) = matches.first,
               let idx = roots.firstIndex(where:{ url.path.hasPrefix($0.path+"/") }),
@@ -65,7 +64,8 @@ public final class ActivityReader {
         var st = stat()
         guard fstat(fd,&st) == 0, st.st_ino == log.inode, (st.st_mode & S_IFMT) == S_IFREG else { return [] }
         return (try? Transcript.read(file:handle,agent:agents[idx],legacyJSON:url.pathExtension == "json",
-                                     limit:min(max(limit,1),160))) ?? []
+                                     limit:min(max(limit,1),160),includeTools:includeTools,
+                                     key:"\(log.inode):\(id):\(limit):\(includeTools)",page:page)) ?? []
     }
 
     public func revision(for id: String) -> String? {
@@ -183,7 +183,7 @@ public final class ActivityReader {
                 if skipped && codex && log.session.isLive && log.session.startedAt == nil
                     && now.timeIntervalSince(log.session.updatedAt) < 900 {
                     log.session.startedAt = try? recoverStart(handle, before: tailOffset, tail: data,
-                                                             end: log.session.updatedAt, turnID: log.turnID,
+                                                             end: log.session.updatedAt, turnID: log.session.turnID,
                                                              budget: &recoveryBudget)
                 }
                 log.seenSize = tailOffset + UInt64(data.count)
@@ -363,14 +363,15 @@ public final class ActivityReader {
             let event = payload["type"] as? String
             if kind == "event_msg", let turn = payload["turn_id"] as? String,
                !turn.isEmpty, turn.utf8.count <= 128 {
-                if let previous = log.turnID, previous != turn {
+                if let previous = log.session.turnID, previous != turn {
                     log.session.startedAt = nil
                     log.session.observedAt = time
                 }
-                log.turnID = turn
+                log.session.turnID = turn
             }
             switch event {
             case "task_started", "turn_started":
+                if payload["turn_id"] == nil { log.session.turnID = nil }
                 mark(.working, "正在处理", begin: Self.timestamp(payload["started_at"]) ?? time)
             case "user_message":
                 mark(.working, "正在处理", begin: log.session.isLive ? nil : time)
@@ -380,7 +381,8 @@ public final class ActivityReader {
                 mark(.completed, "本轮结束", begin: start ?? Self.timestamp(payload["started_at"]))
             case "turn_aborted", "task_aborted": mark(.idle, "已中断", begin: Self.timestamp(payload["started_at"]))
             case "error", "turn_failed": mark(.failed, "本轮出错")
-            case "exec_approval_request", "apply_patch_approval_request", "request_user_input": mark(.waiting, "等待你的操作")
+            case "exec_approval_request", "apply_patch_approval_request": mark(.waiting, "等待你的操作")
+            case "request_user_input": mark(.waiting, "需要你回答")
             case "function_call", "custom_tool_call":
                 let name = payload["name"] as? String ?? ""
                 if name.contains("request_user_input") { mark(.waiting, "需要你回答") }
@@ -388,6 +390,7 @@ public final class ActivityReader {
             case "function_call_output", "custom_tool_call_output": mark(.working, "处理工具结果")
             case "item_completed":
                 switch (payload["item"] as? [String: Any])?["type"] as? String {
+                case "UserMessage": mark(.working, "正在处理", begin:log.session.isLive ? nil : time)
                 case "Reasoning": mark(.working, "正在思考")
                 case "CommandExecution": mark(.working, "处理命令结果")
                 case "McpToolCall": mark(.working, "处理工具结果")

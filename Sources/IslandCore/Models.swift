@@ -69,6 +69,8 @@ public struct AgentSession: Codable, Identifiable, Equatable {
     public var title: String?
     public var startedAt: Date?
     public var observedAt: Date?
+    /// The app server rejects input for a turn that has already stopped or changed.
+    public var turnID: String?
 
     public var isLive: Bool { state == .waiting || state == .working }
 
@@ -153,6 +155,7 @@ public struct AgentSession: Codable, Identifiable, Equatable {
                 let older = old.updatedAt > value.updatedAt ? value : old
                 if old.updatedAt > value.updatedAt { value = old }
                 if older.isLive && value.startedAt == nil {
+                    if value.isLive && value.turnID == nil { value.turnID = older.turnID }
                     value.startedAt = older.startedAt
                     value.observedAt = older.observedAt ?? value.observedAt
                 }
