@@ -3,6 +3,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 configuration="${1:-release}"
 case "$configuration" in debug|release) ;; *) echo "usage: build.sh [debug|release]" >&2; exit 64;; esac
+if [[ "${JARVIS_CLOUD:-NO}" == YES ]]; then
+    if [[ "${SIGNING_IDENTITY:--}" == - || ! -f "${JARVIS_MAC_PROFILE:-}" ]]; then
+        echo "CloudKit requires SIGNING_IDENTITY and a matching JARVIS_MAC_PROFILE." >&2
+        exit 64
+    fi
+    : "${JARVIS_CLOUD_ENVIRONMENT:?Set Development or Production explicitly}"
+fi
 mkdir -p dist .build
 stage="$(mktemp -d "$PWD/.build/package.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
@@ -39,15 +46,23 @@ if [[ "$configuration" == release ]]; then
 fi
 cp Resources/Info.plist "$app/Contents/"
 cp Resources/GUIDE.txt LICENSE "$app/Contents/Resources/"
-cp -R integrations Resources/AgentIcons "$app/Contents/Resources/"
+cp -R integrations Resources/AgentIcons Resources/Jarvis01 "$app/Contents/Resources/"
 find "$app" \( -name .DS_Store -o -name '*.pyc' -o -name __pycache__ \) -delete
-cat Sources/JiavisIsland/MascotArt.swift scripts/Icon.swift > "$stage/Icon.swift"
-swift "$stage/Icon.swift" "$stage/Island.iconset"
+swift scripts/Icon.swift "$stage/Island.iconset"
 iconutil -c icns "$stage/Island.iconset" -o "$app/Contents/Resources/Island.icns"
 identity="${SIGNING_IDENTITY:--}"
 args=(--force --sign "$identity" --options runtime)
 if [[ "$identity" != - ]]; then args+=(--timestamp); fi
 codesign "${args[@]}" "$app/Contents/Helpers/jiavis"
+if [[ "${JARVIS_CLOUD:-NO}" == YES ]]; then
+    container="${JARVIS_CONTAINER_YES:-iCloud.app.jiavis.island}"
+    security cms -D -i "$JARVIS_MAC_PROFILE" -o "$stage/profile.plist"
+    swift scripts/CloudProfile.swift "$stage/profile.plist" "$stage/Cloud.entitlements" \
+        "$container" "$JARVIS_CLOUD_ENVIRONMENT" app.jiavis.island
+    cp "$JARVIS_MAC_PROFILE" "$app/Contents/embedded.provisionprofile"
+    plutil -insert JarvisCloudContainer -string "$container" "$app/Contents/Info.plist"
+    args+=(--entitlements "$stage/Cloud.entitlements")
+fi
 codesign "${args[@]}" "$app"
 codesign --verify --strict --deep --verbose=2 "$app"
 if [[ -d dist/jiavis-island.app ]]; then
