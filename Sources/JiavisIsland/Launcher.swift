@@ -155,6 +155,13 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
         panel?.orderOut(nil)
     }
 
+    func shutdown() {
+        hide()
+        // The hosting view retains its launcher. Release it along with the application index.
+        panel?.contentView = nil
+        panel = nil
+    }
+
     private func updateWindowCount() {
         overviewGeneration &+= 1
         let generation = overviewGeneration

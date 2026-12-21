@@ -11,7 +11,7 @@
 
 上图来自 46 毫米模拟器，任务内容来自独立测试环境。[下载 0.7.0 模拟器录屏](https://github.com/sunnyhuihui/jiavis-island/releases/download/v0.7.0/Jarvis-Watch-0.7.0.mp4)
 
-**0.7.0 提供 Watch 工程和开发说明。** Mac DMG 只安装 Mac 应用。目前没有 TestFlight 或 App Store 下载入口。模拟器已覆盖 40 毫米和 46 毫米屏幕，以及测试请求经 Mac 返回 Hook 的流程。真机安装、实际网络下的回执和锁屏推送仍待验证。
+**0.7.1 提供 Watch 工程和开发说明。** Mac DMG 只安装 Mac 应用。目前没有 TestFlight 或 App Store 下载入口。模拟器已覆盖 40 毫米和 46 毫米屏幕，以及测试请求经 Mac 返回 Hook 的流程。真机安装、实际网络下的回执和锁屏推送仍待验证。
 
 ## 怎样选
 
@@ -28,7 +28,7 @@
 
 只想先看交互，可用下方的 `make watch-demo`。安装到自己的手表需要完整 Xcode、与设备系统兼容的 watchOS 支持和可用的 Apple 开发签名。
 
-1. 下载并解压 [0.7.0 完整源码](https://github.com/sunnyhuihui/jiavis-island/releases/download/v0.7.0/jiavis-island-0.7.0-source.zip)。保留整个目录，Watch 工程会引用同级 `Sources` 中的共享代码。
+1. 下载并解压 [0.7.1 完整源码](https://github.com/sunnyhuihui/jiavis-island/releases/download/v0.7.1/jiavis-island-0.7.1-source.zip)。保留整个目录，Watch 工程会引用同级 `Sources` 中的共享代码。
 2. 在 Xcode 添加自己的开发账户并连接手表。以 Xcode 27 为例，在 [Device Hub](https://developer.apple.com/documentation/xcode/managing-your-simulated-and-physical-devices-in-device-hub) 添加附近的设备，按提示完成配对。若手表要求开启「设置 → 隐私与安全性 → 开发者模式」，重启后还需确认。已配对的设备可直接选用。
 3. 打开 `Watch/JarvisWatch.xcodeproj`，在项目的 Build Settings 中把 `JARVIS_APP_ID` 改为自己团队可用的唯一标识。为 `Jarvis`、`JarvisWatch` 两个目标选择自己的 Team 和自动签名，保留手表目标的 `.watchkitapp` 后缀。不要提交个人签名配置。
 4. 选中 **JarvisWatch** 方案和已解锁的实体手表，执行 Product → Run。手表上出现 Jarvis 并能进入「体验一下」后，再进行下面的应用内配对。Xcode 的设备配对与 Jarvis 的 8 位数字核对各自独立。
@@ -37,7 +37,7 @@
 
 ## 连接自己的 Mac
 
-1. 同网模式要求 Mac 运行 macOS 15 或更高版本。可使用 0.7.0 的 Mac 通用包，或使用 Xcode 16 或更新版中的 Swift 6 编译。打开 jiavis-island 的「设置 → Apple Watch」。
+1. 同网模式要求 Mac 运行 macOS 15 或更高版本。可使用 0.7.1 的 Mac 通用包，或使用 Xcode 16 或更新版中的 Swift 6 编译。打开 jiavis-island 的「设置 → Apple Watch」。
 2. 选择是否接收完成、失败提醒。请求提醒始终开启，项目名、腕上回复默认关闭。想在手表答复时，到「接入 Agent」选择 Codex 或 Claude Code 的审批 Hook，开启「在刘海确认与回复」。检查客户端自己的 Hook 信任设置，再回到手表页依次打开「显示项目名」「在手表上允许一次或拒绝」。
 3. 选择 Mac 的 Wi-Fi 或有线局域网地址，点「开始同网配对」。在表上打开「连接 Mac → 输入 Mac 地址」。如果地址不是 192.168 开头，先点键盘下方的「清空」。
 4. 两分钟内输入地址并点「配对」。逐位比较两端的 8 位数字，完全一致才在 Mac 点「一致，允许连接」。陌生请求、数字不符都应拒绝。

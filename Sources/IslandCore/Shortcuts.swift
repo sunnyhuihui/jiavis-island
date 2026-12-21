@@ -199,7 +199,9 @@ public struct ShelfReference: Identifiable, Codable, Equatable {
 
 /// One atomic file per collection. A failed write leaves the previous state intact.
 public final class Library {
-    public private(set) var bindings: [UInt16: LinkTarget] = [:]
+    // Resolving default application paths is only needed when the launcher is used.
+    private let defaultBindings: () -> [UInt16: LinkTarget]
+    public private(set) lazy var bindings = defaultBindings()
     public private(set) var shelf: [ShelfItem] = []
     public let root: URL
     public private(set) var history: [ShelfReference] = []
@@ -209,14 +211,15 @@ public final class Library {
     private var invalidShelf = false
     public var hasLoadError: Bool { invalidBindings || invalidShelf }
 
-    public init(root: URL, defaults: [UInt16: LinkTarget] = [:]) {
+    public init(root: URL, defaults: @autoclosure @escaping () -> [UInt16: LinkTarget] = [:]) {
         self.root = root
+        defaultBindings = defaults
         let keys = root.appendingPathComponent("Bindings.json")
         let items = root.appendingPathComponent("Shelf.json")
         if FileManager.default.fileExists(atPath: keys.path) {
             do { bindings = try LocalData.read([UInt16: LinkTarget].self, at: keys) }
-            catch { invalidBindings = true }
-        } else { bindings = defaults }
+            catch { bindings = [:]; invalidBindings = true }
+        }
         if FileManager.default.fileExists(atPath: items.path) {
             do { shelf = try LocalData.read([ShelfItem].self, at: items) }
             catch { invalidShelf = true }

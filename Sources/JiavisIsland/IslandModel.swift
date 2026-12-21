@@ -21,6 +21,15 @@ final class IslandModel: ObservableObject {
     @Published var loadingHistory = false
     var historyGeneration = 0
     private let defaults: UserDefaults
+    @Published var launcherEnabled: Bool {
+        didSet {
+            guard launcherEnabled != oldValue else { return }
+            defaults.set(launcherEnabled, forKey: "launcherEnabled")
+            if introduction != nil { introduction = nil; resize() }
+            launcherChanged(launcherEnabled)
+        }
+    }
+    var launcherChanged: (Bool) -> Void = { _ in }
     private var toastTask: DispatchWorkItem?
     @Published var onlyLive = false
     @Published var introduction: String?
@@ -100,6 +109,9 @@ final class IslandModel: ObservableObject {
         mascotStyle = defaults.string(forKey:"mascotStyle").flatMap(MascotStyle.init(rawValue:)) ?? .duo
         animate = defaults.object(forKey:"animate") as? Bool ?? true
         self.defaults = defaults
+        // Previous versions saved a shortcut on startup. An explicit opt-out always wins.
+        launcherEnabled = defaults.object(forKey: "launcherEnabled") as? Bool
+            ?? (defaults.bool(forKey: "soloShortcutVersion") || defaults.data(forKey: "shortcut") != nil)
         shelf = library.shelf
         defaults.register(defaults: ["banners":true, "hover":true, "showQuota":true])
         interactive = defaults.bool(forKey:"interactive")
@@ -218,7 +230,7 @@ final class IslandModel: ObservableObject {
     func introduce(_ shortcut: String) {
         guard !defaults.bool(forKey: "introduced") else { return }
         defaults.set(true, forKey: "introduced")
-        introduction = shortcut
+        introduction = launcherEnabled ? shortcut : "查看 Agent 会话"
         resize()
         DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in
             guard let self, self.introduction != nil else { return }
