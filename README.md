@@ -1,6 +1,6 @@
 # jiavis-island
 
-**0.7.0 预览版** · [下载 Mac 通用 DMG](https://github.com/sunnyhuihui/jiavis-island/releases/download/v0.7.0/jiavis-island-0.7.0-universal.dmg) · [版本说明与校验值](https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.7.0) · [Watch 模拟器演示](https://github.com/sunnyhuihui/jiavis-island/releases/download/v0.7.0/Jarvis-Watch-0.7.0.mp4)
+**0.7.1 预览版** · [下载 Mac 通用 DMG](https://github.com/sunnyhuihui/jiavis-island/releases/download/v0.7.1/jiavis-island-0.7.1-universal.dmg) · [版本说明与校验值](https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.7.1) · [Watch 模拟器演示](https://github.com/sunnyhuihui/jiavis-island/releases/download/v0.7.0/Jarvis-Watch-0.7.0.mp4)
 
 Mac 包使用临时签名，尚未通过 Apple 公证，首次打开可能被拦截。[安装前请读](#安装) · Apple Watch 开发版需单独用 Xcode 安装。
 
@@ -8,7 +8,7 @@ Mac 包使用临时签名，尚未通过 Apple 公证，首次打开可能被拦
 
 **macOS 13+ · Apple Silicon 与 Intel · Swift / AppKit / SwiftUI · [MIT](LICENSE)**
 
-在 Mac 屏幕顶部看 Agent 的进度、回答提问，把待用的文件拖进暂存区。按 **⌥1** 打开备忘录，再按一次隐藏它。没有刘海的显示器也能用，无需注册。
+在 Mac 屏幕顶部看 Agent 的进度、回答提问，把待用的文件拖进暂存区。全局启动器可按需开启，开启后按 **⌥1** 打开备忘录，再按一次隐藏它。没有刘海的显示器也能用，无需注册。
 
 <p align="center"><img src="docs/images/notch.png" alt="工作中的 Jarvis 和小伙伴，橙色数字表示有一条请求等待处理" width="540"></p>
 
@@ -34,27 +34,27 @@ Mac 包使用临时签名，尚未通过 Apple 公证，首次打开可能被拦
 
 适用于 macOS 13 及以上的 Apple Silicon 或 Intel Mac。只使用 Mac 版，下载一个 DMG 就够了，无需 Xcode 或 Apple 开发者账号。
 
-1. 从 [v0.7.0 下载页](https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.7.0) 获取 `jiavis-island-0.7.0-universal.dmg`。下方的 Source code 是源码。
+1. 从 [v0.7.1 下载页](https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.7.1) 获取 `jiavis-island-0.7.1-universal.dmg`。下方的 Source code 是源码。
 2. 如已安装，先从菜单栏退出旧版。打开 DMG，将 `jiavis-island.app` 拖到「应用程序」。原来装在 `~/Applications` 的用户请在原位置替换，避免启动两份。
-3. 推出磁盘镜像，从安装目录打开应用。移到屏幕顶部展开工作台，或用菜单栏打开「快速启动」。按需启用快捷键、通知或 Agent 接入。
+3. 推出磁盘镜像，从安装目录打开应用。移到屏幕顶部展开工作台，或从菜单栏进入设置。新安装默认关闭全局启动器，可在「设置 → 快速启动」中开启。
 
 **首次打开**　此预览版使用 ad hoc 临时签名，未使用 Developer ID 签名，未公证。仅在确认来源可信、设备策略允许且系统提供该选项时，按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 在「系统设置 → 隐私与安全性」中为此应用选择「仍要打开」。受管理设备请遵循单位要求。遇到损坏或恶意软件警告请停止安装。
 
-如需核对下载完整性，在下载目录运行 `shasum -a 256 jiavis-island-0.7.0-universal.dmg`，与同一版本下载页的 `SHA256SUMS` 比对。校验值不能代替开发者签名或公证。
+如需核对下载完整性，在下载目录运行 `shasum -a 256 jiavis-island-0.7.1-universal.dmg`，与同一版本下载页的 `SHA256SUMS` 比对。校验值不能代替开发者签名或公证。
 
 ### 从源码安装
 
 准备好 Xcode 或 Apple Command Line Tools，使用 Swift 5.9 及以上版本和 macOS 14 或更新的 SDK。在终端执行以下命令。
 
 ```sh
-git clone --branch v0.7.0 https://github.com/sunnyhuihui/jiavis-island.git
+git clone --branch v0.7.1 https://github.com/sunnyhuihui/jiavis-island.git
 cd jiavis-island
 make install
 ```
 
 `make install` 用本机架构构建、校验签名，安装到 `~/Applications/jiavis-island.app` 并打开。升级同一目录里的旧版时会先退出该副本，保留偏好、绑定和暂存记录。当前默认使用本地临时签名，未做 Apple 公证。
 
-启动后从屏幕顶部或菜单栏图标打开工作台。若单按修饰键无响应，可用菜单栏的「快速启动」或备用键 **⌥J** 进入。J 已用于直达时备用键改为 **⌃⌥J**。在「设置 → 快速启动」里查看输入监控权限和快捷键占用提示。
+启动后从屏幕顶部或菜单栏图标打开工作台。启用全局启动器后，若单按修饰键无响应，可用菜单栏的「快速启动」或备用键 **⌥J** 进入。J 已用于直达时备用键改为 **⌃⌥J**。在「设置 → 快速启动」里查看输入监控权限和快捷键占用提示。
 
 ## 查看会话
 
@@ -112,6 +112,12 @@ make install
 选择 Jarvis、小伙伴或某个 Agent，再点「选择图片…」即可单独换图。支持 PNG、JPEG、HEIC、WebP、GIF 首帧，最大 16 MB。仅在本机保存最长边 256 像素的图像副本，可随时恢复默认。
 
 ## 快速启动
+
+**新安装默认关闭。** 只用会话、暂存区或手表提醒，可以一直保持关闭。需要时打开「设置 → 快速启动 → 启用全局启动器」，即时生效。
+
+- 从 0.7.0 等已有快捷键配置的版本升级时保留开启状态。只想用灵动岛的老用户，手动关一次即可。
+- 关闭会收起启动器，隐藏刘海和菜单栏里的快速启动入口，并释放唤起键、备用键、Option 直达和窗口总览。关闭期间不会监听启动键，也不会在启动时扫描应用目录。
+- 重启后会记住选择。重新开启可继续使用原来的唤起键、应用绑定和两个 Option 选项，无需重新设置。
 
 ![47 个实体键位的快速启动器](docs/images/launcher.png)
 
