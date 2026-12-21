@@ -6,7 +6,7 @@ import UserNotifications
 import IslandCore
 
 private enum Page: String, CaseIterable {
-    case general = "工作台", appearance = "外观与图标", launch = "快速启动", agents = "接入 Agent", rules = "自动确认", watch = "Apple Watch", about = "关于"
+    case general = "工作台", appearance = "外观与图标", launch = "快速启动", agents = "接入 Agent", rules = "自动确认", watch = "Apple Watch", about = "关于与更新"
     var icon: String {
         switch self {
         case .general: return "menubar.rectangle"
@@ -31,6 +31,13 @@ final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
     let model: IslandModel
     let hotkeys: HotKeys
     private var window: NSWindow?
+    private var updateWindow: NSWindow?
+    @MainActor lazy var updates: SoftwareUpdate = {
+        let updates = SoftwareUpdate(version: version)
+        updates.show = { [weak self] manual in self?.showUpdate(manual: manual) }
+        updates.close = { [weak self] in self?.updateWindow?.close() }
+        return updates
+    }()
     @Published fileprivate var page = Page.general
     @Published var policy: ApprovalPolicy
     @Published var login = SMAppService.mainApp.status == .enabled
@@ -75,6 +82,33 @@ final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
     }
 
     func windowDidResignKey(_ notification: Notification) { hotkeys.cancelRecording() }
+
+    @MainActor private func showUpdate(manual: Bool) {
+        if updateWindow == nil {
+            let panel = UpdatePanel(updates: updates, book: model.artwork)
+            let win = NSWindow(contentViewController: NSHostingController(rootView: panel))
+            win.styleMask = [.titled, .closable]
+            win.title = "软件更新"
+            win.isReleasedWhenClosed = false
+            win.delegate = self
+            win.center()
+            updateWindow = win
+        }
+        if manual {
+            activate()
+            updateWindow?.makeKeyAndOrderFront(nil)
+        } else {
+            // Let the user finish typing in their current app.
+            updateWindow?.orderFrontRegardless()
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow === updateWindow {
+            updates.cancel()
+            updateWindow = nil
+        }
+    }
 
     func login(_ enabled: Bool) {
         do {
@@ -360,6 +394,7 @@ struct PreferencesView: View {
                 Text("本地运行，无需登录。").fontWeight(.medium)
                 note("会话正文、文件和按键留在本机。Apple Watch 连接需主动开启，只同步提醒与必要的审批信息。执行结果以客户端为准。")
             }
+            group { UpdateSettings(updates: prefs.updates) }
             group {
                 Button("打开数据目录") { NSWorkspace.shared.open(model.library.root) }
                 Button("接入与隐私说明") { openGuide() }

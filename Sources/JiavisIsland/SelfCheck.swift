@@ -90,6 +90,84 @@ enum SelfCheck {
         print("✓ 新装默认关闭、旧版迁移、重启保持选择和键位保留")
     }
 
+    @MainActor private static func updateChecks(_ root: URL, suite: String) throws {
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let json = """
+        [{"tag_name":"v0.7.2","draft":false,"prerelease":true,"published_at":"2026-12-21",
+          "body":"\(String(repeating: "更新说明。", count: 180))","assets":[]}]
+        """
+        let release = try IslandRelease.latest(in: Data(json.utf8), after: "0.7.1")!
+        let file = root.appendingPathComponent("missing.dmg")
+        var checks = 0, downloads = 0
+        var presentations: [Bool] = []
+        func make() -> SoftwareUpdate {
+            let updates = SoftwareUpdate(version: "0.7.1", defaults: defaults, latest: { version in
+                precondition(version == "0.7.1")
+                checks += 1
+                return release
+            }, download: { _ in downloads += 1; return file })
+            updates.show = { presentations.append($0) }
+            return updates
+        }
+        let updates = make()
+        precondition(updates.automatic)
+        let panel = UpdatePanel(updates: updates, book: Artwork(root: root))
+        let controller = NSHostingController(rootView: panel)
+        let window = NSWindow(contentViewController: controller)
+        window.styleMask = [.titled, .closable]
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let initialHeight = controller.view.fittingSize.height
+        updates.checkAtLaunch()
+        updates.checkAtLaunch()
+        precondition(wait { updates.phase == .ready(file) })
+        precondition(checks == 1 && downloads == 1 && presentations == [false])
+        precondition(wait {
+            controller.view.layoutSubtreeIfNeeded()
+            let size = controller.view.fittingSize
+            return size.width >= 450 && size.height > initialHeight + 140 && size.height < 600
+                && controller.view.frame.height >= size.height - 1
+        }, "expanding the notes must leave room for the install button")
+        updates.openPackage()
+        precondition(wait { if case .failed = updates.phase { return true }; return false },
+                     "never open a missing or modified download")
+        updates.automatic = false
+        let restarted = make()
+        restarted.checkAtLaunch()
+        precondition(!restarted.automatic && restarted.phase == .idle && checks == 1)
+        restarted.check()
+        restarted.check()
+        precondition(wait { restarted.phase == .ready(file) })
+        precondition(checks == 2 && downloads == 2 && presentations.last == true)
+        restarted.automatic = true
+        let current = SoftwareUpdate(version: "0.7.1", defaults: defaults, latest: { _ in nil })
+        current.show = { _ in preconditionFailure("silent when already current") }
+        current.checkAtLaunch()
+        precondition(wait { current.phase == .current })
+        let offline = SoftwareUpdate(version: "0.7.1", defaults: defaults, latest: { _ in throw URLError(.notConnectedToInternet) })
+        offline.show = { _ in preconditionFailure("no launch alert on connection failure") }
+        offline.checkAtLaunch()
+        precondition(wait { if case .failed = offline.phase { return true }; return false })
+        var pending: CheckedContinuation<IslandRelease?, Never>?
+        let slow = SoftwareUpdate(version: "0.7.1", defaults: defaults, latest: { _ in
+            await withCheckedContinuation { pending = $0 }
+        })
+        slow.show = { _ in preconditionFailure("late response must not reopen the window") }
+        slow.checkAtLaunch()
+        precondition(wait { pending != nil })
+        slow.automatic = false
+        pending?.resume(returning: release)
+        RunLoop.main.run(until: Date() + 0.06)
+        precondition(slow.phase == .idle && slow.release == nil)
+        for url in ["http://release-assets.githubusercontent.com/a", "https://github.com.evil.test/a",
+                    "https://user@objects.githubusercontent.com/a", "https://example.org/fake.dmg"] {
+            precondition(!GitHubUpdates.Redirects.allowed(URL(string: url)!))
+        }
+        precondition(GitHubUpdates.Redirects.allowed(URL(string: "https://release-assets.githubusercontent.com/a")!))
+        print("✓ 启动单次检查、手动更新、取消、无网络静默、更新弹窗布局及缓存复验")
+    }
+
     private static func directKeys(_ keys: HotKeys, shortcut: Shortcut) {
         let blocker = GlobalHotKeys()
         blocker.start()
@@ -255,6 +333,7 @@ enum SelfCheck {
             settings.removePersistentDomain(forName: suite)
         }
         try launcherSettings(temp.appendingPathComponent("launcher"), suite: suite + ".launcher")
+        try MainActor.assumeIsolated { try updateChecks(temp, suite: suite + ".updates") }
         try checkModel(temp,settings)
         try checkReplies(temp)
         try watch()

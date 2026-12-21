@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         activity.start()
         if model.library.hasLoadError { showError(ShortcutError.corruptData) }
         if keys.issue != nil { settings() } else { model.introduce(keys.summary) }
+        preferences.updates.checkAtLaunch()
     }
 
     private func configureLauncher(_ enabled: Bool) {
@@ -138,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         menu.addItem(.separator())
         menu.addItem(ActionItem("设置…", symbol: "gearshape", key: ",") { [weak self] in self?.settings() })
+        menu.addItem(ActionItem("检查更新…", symbol: "arrow.down.circle") { [weak self] in self?.preferences.updates.check() })
         menu.addItem(ActionItem("退出 jiavis-island", symbol: "power", key: "q") { NSApp.terminate(nil) })
     }
 
@@ -170,6 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        preferences?.updates.cancel()
         model.watch.disconnect()
         replies?.stop()
         activity?.stop()
