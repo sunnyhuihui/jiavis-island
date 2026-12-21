@@ -11,7 +11,7 @@ extension IslandModel {
         let token = historyGeneration
         do { try library.pruneHistory() } catch { report("暂时无法清理过期记录") }
         let refs = library.history
-        DispatchQueue.global(qos:.userInitiated).async {
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
             let valid = refs.filter { $0.available }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.historyGeneration == token else { return }

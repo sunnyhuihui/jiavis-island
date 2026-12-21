@@ -25,6 +25,7 @@ struct IslandShape: Shape {
 
 struct IslandView: View {
     @ObservedObject var model: IslandModel
+    @Environment(\.colorScheme) private var scheme
     @State private var dropping = false
     private var shape: IslandShape { IslandShape(radius: model.expanded ? 26 : 15) }
 
@@ -134,7 +135,8 @@ struct IslandView: View {
                         }
                     } else {
                         let active = model.working + model.waiting
-                        CrownFaces(model:model)
+                        CrownFaces(model:model).environment(\.colorScheme,scheme)
+                            .padding(.leading,active > 0 ? 4 : 0)
                         if active > 0 {
                             let n = model.waiting > 0 ? model.waiting : active
                             Text(n > 99 ? "99+" : String(n))
@@ -155,11 +157,13 @@ struct IslandView: View {
                     IconButton(model.locked ? "pin.fill" : "pin", model.locked ? "取消固定" : "固定面板",
                                selected: model.locked) { model.locked.toggle() }
                     Button { model.openSettings() } label: {
-                        Mascot(book:model.artwork,size:min(model.top-1,27),active:model.animate && model.working > 0,
-                               waiting:model.animate && model.waiting > 0)
+                        Mascot(book:model.artwork,size:min(model.top-1,27),
+                               active:model.animate && (model.working > 0 || model.waiting > 0),
+                               expression:model.waiting > 0 ? .wait : .work)
+                            .environment(\.colorScheme,scheme)
                             .overlay(alignment:.bottomTrailing) {
-                                Image(systemName:"gearshape.fill").font(.system(size:9)).foregroundStyle(.white)
-                                    .padding(1).background(.black,in:Circle())
+                                Image(systemName:"gearshape.fill").font(.system(size:8)).foregroundStyle(.white)
+                                    .padding(1).background(.black,in:Circle()).offset(x:3,y:1)
                             }.contentShape(Rectangle())
                     }.buttonStyle(.plain).help("设置").accessibilityLabel("设置")
                     IconButton("chevron.up", "收起") { model.close() }
@@ -195,6 +199,7 @@ private struct ActivityList: View {
                     LazyVStack(spacing: 2) {
                         ForEach(model.visible) { item in
                             SessionRow(book:model.artwork, item:item, privacy:model.hideProjects, showQuota:model.showQuota,
+                                       count:model.trustCount(item), trust:{ model.toggleTrust(item) },
                                        open:{ model.openSession(item) }, jump:{ model.jump(item) })
                         }
                     }.padding(.vertical, 6).padding(.horizontal, 19)
@@ -251,6 +256,8 @@ private struct SessionRow: View {
     let item: AgentSession
     let privacy: Bool
     let showQuota: Bool
+    let count: Int?
+    let trust: () -> Void
     let open: () -> Void
     let jump: () -> Void
     @State private var hover = false
@@ -262,6 +269,10 @@ private struct SessionRow: View {
                     HStack(spacing: 6) {
                         Text(privacy ? item.provider : (item.title ?? item.project)).font(.system(size: 14, weight: .semibold))
                             .truncationMode(.middle)
+                        if let count {
+                            Label("托管 \(count)",systemImage:"checkmark.shield.fill")
+                                .font(.system(size:10,weight:.semibold)).foregroundStyle(Color.jade).layoutPriority(2)
+                        }
                         Text("#" + String(item.id.suffix(5))).font(.system(size: 10, design: .monospaced))
                             .foregroundStyle(Color.muted.opacity(0.8)).layoutPriority(1)
                     }
@@ -292,6 +303,13 @@ private struct SessionRow: View {
         .contextMenu {
             if showQuota, let count = item.contextRemaining {
                 Text("上下文剩余约 \(count.formatted()) tokens")
+                Divider()
+            }
+            if !privacy, SessionGrant.client(item) != nil {
+                Button(action:trust) {
+                    Label(count == nil ? "开启本次会话托管…" : "停止托管 · 已确认 \(count ?? 0) 次",
+                          systemImage:count == nil ? "shield" : "checkmark.shield.fill")
+                }
                 Divider()
             }
             Button("返回会话或打开目录", action: jump)

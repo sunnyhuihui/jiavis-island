@@ -7,6 +7,10 @@ if CommandLine.arguments.contains("--self-check") {
     try SelfCheck.run()
     exit(0)
 }
+if CommandLine.arguments.contains("--watch-simulator") {
+    try SelfCheck.watch(simulator:true)
+    exit(0)
+}
 if CommandLine.arguments.contains("--render") {
     try MainActor.assumeIsolated { try Preview.render(URL(fileURLWithPath: CommandLine.arguments.last!)) }
     exit(0)

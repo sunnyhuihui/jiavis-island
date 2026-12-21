@@ -21,8 +21,8 @@ struct AppearancePage: View {
                         Spacer()
                         Image(systemName:"tray.fill").foregroundStyle(.white.opacity(0.8)).frame(width:64)
                     }.padding(.horizontal,24).frame(width:286,height:44).background(.black,in:IslandShape(radius:17))
-                    Text("Jarvis 和小伙伴").font(.system(size:15,weight:.semibold,design:.rounded))
-                    Text(model.mascotStyle == .providers ? "优先显示正在工作的 Agent，空闲时显示 Jarvis" : "任务进行时眨眼，等待确认时轻跳").font(.system(size:12)).foregroundStyle(Color.muted)
+                    Text("Jarvis 01").font(.system(size:15,weight:.semibold,design:.rounded))
+                    Text(model.mascotStyle == .providers ? "优先显示正在工作的 Agent，空闲时显示 Jarvis" : "工作时眨眼，待确认时轻跳，空闲时闭眼").font(.system(size:12)).foregroundStyle(Color.muted)
                 }
             }.frame(height:117).clipShape(RoundedRectangle(cornerRadius:16))
             VStack(alignment:.leading,spacing:13) {
@@ -49,7 +49,7 @@ struct AppearancePage: View {
                 HStack(spacing:10) {
                     Group {
                         if selected == "jarvis" || selected == "buddy" {
-                            Mascot(book:book,size:40,warm:selected == "buddy",active:model.animate)
+                            Mascot(book:book,size:40,buddy:selected == "buddy",active:model.animate)
                         } else { ProviderLogo(book:book,provider:Artwork.labels[selected] ?? "",size:36) }
                     }.frame(width:44)
                     Picker("自定义图标",selection:$selected) {

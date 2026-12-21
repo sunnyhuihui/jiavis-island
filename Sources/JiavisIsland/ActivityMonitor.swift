@@ -12,7 +12,7 @@ final class ActivityMonitor {
     private var timer: DispatchSourceTimer?
     private var notices = Notices()
     private var events: [AgentSession] = []
-    private var selection: (id:String,limit:Int,receive:([SessionStep]) -> Void)?
+    private var selection: (id:String,limit:Int,includeTools:Bool,page:TranscriptPage,receive:([SessionStep],Bool) -> Void)?
     private var revision: String?
     private var lastRefresh = Date.distantPast
     private let update: ([AgentSession], [AgentSession]) -> Void
@@ -63,9 +63,9 @@ final class ActivityMonitor {
         tick.resume()
     }
 
-    func inspect(_ id: String?, limit: Int, receive: @escaping ([SessionStep]) -> Void) {
+    func inspect(_ id: String?, limit: Int, includeTools: Bool = false, receive: @escaping ([SessionStep],Bool) -> Void) {
         queue.async { [self] in
-            selection = id.map { ($0,limit,receive) }
+            selection = id.map { ($0,limit,includeTools,TranscriptPage(),receive) }
             revision = nil
             publishSteps(force:true)
         }
@@ -76,8 +76,9 @@ final class ActivityMonitor {
         let next = reader.revision(for:selection.id)
         guard force || next != revision else { return }
         revision = next
-        let steps = reader.steps(for:selection.id,limit:selection.limit)
-        DispatchQueue.main.async { selection.receive(steps) }
+        let steps = reader.steps(for:selection.id,limit:selection.limit,includeTools:selection.includeTools,page:selection.page)
+        let hasEarlier = selection.page.hasEarlier
+        DispatchQueue.main.async { selection.receive(steps,hasEarlier) }
     }
 
     func rescan() { queue.async { [self] in refresh(rescan: true) } }

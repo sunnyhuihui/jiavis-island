@@ -109,8 +109,9 @@ final class HotKeys: ObservableObject {
         local = NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.flagsChanged,.leftMouseDown,.rightMouseDown,.scrollWheel]) {
             [weak self] event in
             guard let self, !self.recording else { return event }
-            if !self.listening && self.binding.solo != nil {
-                if event.type == .flagsChanged { self.handleFlags(event) } else { self.cancelGesture() }
+            if !self.listening {
+                if event.type == .flagsChanged { self.handleFlags(event) }
+                else if self.binding.solo != nil { self.cancelGesture() }
             }
             guard event.type == .keyDown, NSApp.modalWindow == nil else { return event }
             let flags = event.modifierFlags.intersection([.command,.control,.option,.shift])
@@ -169,6 +170,11 @@ final class HotKeys: ObservableObject {
         stopModifier()
         binding = value
         if value.solo != nil { listen() }
+        else {
+            flagsMonitor = NSEvent.addGlobalMonitorForEvents(matching:.flagsChanged) { [weak self] in
+                self?.global.modifiersChanged($0.modifierFlags)
+            }
+        }
         syncKeys()
         settings.set(try? JSONEncoder().encode(value),forKey:"shortcut")
         settings.set(true,forKey:"soloShortcutVersion")
@@ -240,6 +246,7 @@ final class HotKeys: ObservableObject {
     }
 
     private func handleFlags(_ event: NSEvent) {
+        global.modifiersChanged(event.modifierFlags)
         guard !recording, let selected = binding.solo, NSApp.modalWindow == nil else { cancelGesture(); return }
         holdTask?.cancel()
         holdTask = nil
@@ -279,6 +286,9 @@ final class HotKeys: ObservableObject {
                 if type == .flagsChanged, let change = NSEvent(cgEvent:event) {
                     owner.handleFlags(change)
                 } else {
+                    if type == .keyUp {
+                        owner.global.released(UInt16(truncatingIfNeeded:event.getIntegerValueField(.keyboardEventKeycode)))
+                    }
                     owner.cancelGesture()
                     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput, let port = owner.tap {
                         CGEvent.tapEnable(tap:port,enable:true)

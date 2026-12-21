@@ -7,14 +7,18 @@ final class Artwork: ObservableObject {
     static let labels = ["jarvis":"Jarvis", "buddy":"小伙伴"].merging(Bridge.providers) { a,_ in a }
     private let folder: URL
     @Published private(set) var personal = [String:NSImage]()
-    private static let brandIcons: [String:NSImage] = {
-        var directory = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/AgentIcons")
+    static let resources: URL = {
+        var directory = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources")
         #if DEBUG
         if !FileManager.default.fileExists(atPath:directory.path) {
             directory = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
-                .deletingLastPathComponent().appendingPathComponent("Resources/AgentIcons")
+                .deletingLastPathComponent().appendingPathComponent("Resources")
         }
         #endif
+        return directory
+    }()
+    private static let brandIcons: [String:NSImage] = {
+        let directory = resources.appendingPathComponent("AgentIcons")
         var icons = [String:NSImage]()
         for key in Bridge.providers.keys {
             let name = key == "copilot" ? "githubcopilot" : key
@@ -111,19 +115,37 @@ struct CrownFaces: View {
 
     var body: some View {
         let active = preview ? 2 : model.working + model.waiting
-        let size = preview ? 32 : min(model.top-4,26)
+        let size = preview ? 32 : min(model.top-4,24)
         HStack(spacing:0) {
             if model.mascotStyle == .providers && !agents.isEmpty {
                 ForEach(agents,id:\.self) { name in
                     ProviderLogo(book:model.artwork,provider:name,size:size*0.79).padding(.horizontal,1)
                 }
             } else {
+                let expression: MascotArt.Expression = !preview && model.waiting > 0 ? .wait : active == 0 ? .sleep : .work
+                Mascot(book:model.artwork,size:size,active:model.animate,expression:expression)
                 if model.mascotStyle == .duo || model.mascotStyle == .automatic && active > 1 {
-                    Mascot(book:model.artwork,size:size*0.88,warm:true,active:model.animate && active > 0)
-                        .offset(y:1)
+                    // Compact layout from the editor's notch preview, 48 and 43 units.
+                    Mascot(book:model.artwork,size:size*43/48,buddy:true,active:model.animate,expression:expression)
+                        .padding(.leading,size*3.5/48).offset(y:size/24)
                 }
-                Mascot(book:model.artwork,size:size,active:model.animate && active > 0,
-                       waiting:!preview && model.animate && model.waiting > 0)
+            }
+        }
+    }
+}
+
+/// The master composition uses a 51% companion with its center below and
+/// to the right of Jarvis. Compact buttons use just the main character.
+struct JarvisLogo: View {
+    @ObservedObject var book: Artwork
+    let size: CGFloat
+    var active = false
+
+    var body: some View {
+        HStack(spacing:-size*0.1412) {
+            Mascot(book:book,size:size,active:active)
+            if book.personal["jarvis"] == nil || book.personal["buddy"] != nil {
+                Mascot(book:book,size:size*0.51,buddy:true,active:active).offset(y:size*0.2016)
             }
         }
     }
@@ -132,15 +154,16 @@ struct CrownFaces: View {
 struct Mascot: View {
     @ObservedObject var book: Artwork
     var size: CGFloat
-    var warm = false
+    var buddy = false
     var active = false
-    var waiting = false
+    var expression: MascotArt.Expression = .work
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     var body: some View {
-        Companion(image:book.personal[warm ? "buddy" : "jarvis"], warm:warm,
-                  animate:(active || waiting) && !still && !lowPower, waiting:waiting)
+        Companion(image:book.personal[buddy ? "buddy" : "jarvis"],buddy:buddy,night:scheme == .dark,
+                  animate:active && !still && !lowPower,expression:expression)
             .frame(width:size,height:size).accessibilityHidden(true)
             .onReceive(NotificationCenter.default.publisher(for:.NSProcessInfoPowerStateDidChange)) { _ in
                 lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -151,13 +174,14 @@ struct Mascot: View {
 /// The render server moves the pupils and the body. No frame loop runs in SwiftUI.
 private struct Companion: NSViewRepresentable {
     let image: NSImage?
-    let warm: Bool
+    let buddy: Bool
+    let night: Bool
     let animate: Bool
-    let waiting: Bool
+    let expression: MascotArt.Expression
 
     func makeNSView(context: Context) -> FaceView { FaceView(frame:.zero) }
     func updateNSView(_ view: FaceView, context: Context) {
-        view.update(image:image, warm:warm, animate:animate, waiting:waiting)
+        view.update(image:image,buddy:buddy,night:night,animate:animate,expression:expression)
     }
 }
 
@@ -166,12 +190,6 @@ final class FaceView: NSView {
     private let eyes = NSImageView()
     private var mode = ""
     private var custom: NSImage?
-    private static let parts: [NSImage] = (0..<4).map { index in
-        NSImage(size:NSSize(width:100,height:100),flipped:false) { _ in
-            MascotArt.draw(warm:index > 1,eyes:index % 2 == 1)
-            return true
-        }
-    }
 
     override init(frame: NSRect) {
         super.init(frame:frame)
@@ -200,21 +218,23 @@ final class FaceView: NSView {
         bodyImage.layer?.cornerRadius = custom == nil ? 0 : bounds.width * 0.27
     }
 
-    func update(image: NSImage?, warm: Bool, animate: Bool, waiting: Bool) {
-        let state = "\(warm)-\(animate)-\(waiting)"
+    func update(image: NSImage?, buddy: Bool, night: Bool, animate: Bool, expression: MascotArt.Expression) {
+        let waiting = expression == .wait
+        let state = "\(buddy)-\(night)-\(animate)-\(expression.rawValue)"
         guard custom !== image || mode != state else { return }
         custom = image
         mode = state
-        bodyImage.image = image ?? Self.parts[warm ? 2 : 0]
+        bodyImage.image = image ?? MascotArt.body(buddy:buddy,night:night)
         bodyImage.layer?.masksToBounds = image != nil
-        eyes.image = image == nil ? Self.parts[warm ? 3 : 1] : nil
+        eyes.image = image == nil ? MascotArt.face(buddy:buddy,expression:expression) : nil
         needsLayout = true
         for view in [bodyImage,eyes] { view.layer?.removeAllAnimations() }
-        guard animate else { return }
+        guard animate && expression != .sleep else { return }
         for view in [bodyImage,eyes] {
             let bob = CAKeyframeAnimation(keyPath:"transform.translation.y")
             bob.values = waiting ? [0,2,0,2,0,0,0] : [0,1.2,0,-0.7,0]
-            bob.duration = waiting ? 1.5 : warm ? 2.45 : 2.9
+            bob.duration = waiting ? 1.5 : 3.8
+            bob.timeOffset = buddy ? 1.4 : 0
             bob.repeatCount = .infinity
             bob.calculationMode = .cubic
             view.layer?.add(bob,forKey:"bob")
@@ -223,12 +243,14 @@ final class FaceView: NSView {
         let blink = CAKeyframeAnimation(keyPath:"transform.scale.y")
         blink.values = [1,1,0.055,1,1]
         blink.keyTimes = [0,0.70,0.725,0.75,1]
-        blink.duration = warm ? 4.7 : 3.75
+        blink.duration = 3.8
+        blink.timeOffset = buddy ? 1.4 : 0
         blink.repeatCount = .infinity
         eyes.layer?.add(blink,forKey:"blink")
         let glance = CAKeyframeAnimation(keyPath:"transform.translation.x")
-        glance.values = [0,-1,-1,0,1,1,0]
-        glance.duration = warm ? 4.1 : 3.3
+        glance.values = [0,-0.35,0,0.35,0]
+        glance.duration = 3.8
+        glance.timeOffset = buddy ? 1.4 : 0
         glance.repeatCount = .infinity
         eyes.layer?.add(glance,forKey:"glance")
     }

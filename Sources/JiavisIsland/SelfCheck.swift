@@ -79,6 +79,17 @@ enum SelfCheck {
         deliver(kEventHotKeyReleased)
         deliver(kEventHotKeyPressed)
         precondition(calls == 2, "no time-based debounce")
+        // App Exposé can consume the release while it owns keyboard focus.
+        blocker.modifiersChanged(.option)
+        deliver(kEventHotKeyPressed)
+        precondition(calls == 2, "physical repeat is still held")
+        blocker.modifiersChanged([])
+        deliver(kEventHotKeyPressed)
+        precondition(calls == 3, "lost key up must not eat the next Option press")
+        blocker.released(code)
+        deliver(kEventHotKeyPressed)
+        precondition(calls == 4,"release the key while still holding Option")
+        deliver(kEventHotKeyReleased)
         keys.directEnabled = true
         keys.updateBindings([code])
         precondition(keys.conflicts == [chord.title] && keys.actions.isEmpty && keys.isRegistered)
@@ -115,6 +126,53 @@ enum SelfCheck {
         print("✓ 按前台应用隔离普通窗口，排除浮层、透明窗口和占位窗口")
     }
 
+    static func checkMovement(_ root: URL) throws {
+        let lib = Library(root:root)
+        let a = try LinkTarget(website:"https://example.com/a")
+        let b = try LinkTarget(website:"https://example.com/b")
+        try lib.bind(20,target:a)
+        try lib.bind(21,target:b)
+        let model = Launcher(library:lib)
+        model.side = 68
+        model.gap = 9
+        let center = CGPoint(x:34,y:38)
+        let pos = model.dropKey(from:20,point:CGPoint(x:center.x+77,y:center.y))
+        precondition(pos == 21 && model.dropKey(from:21,point:CGPoint(x:center.x-77,y:center.y)) == 20)
+        precondition(model.dropKey(from:20,point:CGPoint(x:34+0.33*77,y:38+85)) == 15)
+        precondition(model.dropKey(from:20,point:CGPoint(x:10000,y:20)) == nil)
+        model.move(from:20,to:21)
+        precondition(model.bindings[20] == b && model.bindings[21] == a)
+        model.move(from:21,to:23)
+        model.move(from:21,to:20)
+        precondition(model.bindings[21] == nil && model.bindings[20] == b && model.bindings[23] == a)
+        precondition(Library(root:root).bindings == model.bindings)
+        let notes = try LinkTarget(file:URL(fileURLWithPath:"/System/Applications/Notes.app"))
+        try lib.bindDrop([notes,a],startingAt:21)
+        precondition(lib.bindings[21] == notes && lib.bindings[23] == a && lib.bindings[22] == a)
+        precondition(lib.bindings == Library(root:root).bindings)
+        let notesURL = URL(fileURLWithPath:"/System/Applications/Notes.app")
+        let calendarURL = URL(fileURLWithPath:"/System/Applications/Calendar.app")
+        let calendar = try LinkTarget(file:calendarURL)
+        let providers = [notesURL,calendarURL].map { NSItemProvider(object:$0 as NSURL) }
+        var changed = 0
+        model.bindingsChanged = { _ in changed += 1 }
+        precondition(DropReader.bind(providers,to:18,model:model))
+        precondition(wait { model.bindings[18] == notes && model.bindings[19] == calendar })
+        precondition(changed == 1,"multi-app drop registers once, in Finder order")
+        model.move(from:18,to:19)
+        precondition(changed == 1 && model.bindings[18] == calendar && model.bindings[19] == notes,
+                     "swapping two bound keys needs no global registration")
+        let before = lib.bindings
+        do {
+            try lib.bindDrop(Array(repeating:notes,count:Keyboard.keys.count),startingAt:21)
+            preconditionFailure("accepted overflowing multi-drop")
+        } catch ShortcutError.insufficientKeys {}
+        precondition(lib.bindings == before && Library(root:root).bindings == before)
+        precondition(DropReader.bind([NSItemProvider(),providers[0]],to:23,model:model))
+        precondition(!model.message.isEmpty && lib.bindings == before)
+        print("✓ Drag swaps, empty targets, physical key recovery, ordered Finder drops and overflow rollback")
+    }
+
     static func run() throws {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("jiavis-ui-" + UUID().uuidString)
         try LocalData.ensure(temp)
@@ -126,6 +184,7 @@ enum SelfCheck {
         }
         try checkModel(temp,settings)
         try checkReplies(temp)
+        try watch()
         let file = temp.appendingPathComponent("备忘录.txt")
         try Data("preserve me".utf8).write(to: file)
         let target = try LinkTarget(file: file)
@@ -136,6 +195,7 @@ enum SelfCheck {
         DropReader.read([provider]) { result in dropped = try? result.get() }
         precondition(wait { dropped != nil }, "NSItemProvider file URL transfer failed")
         precondition(dropped?.resolve()?.standardizedFileURL == file.standardizedFileURL)
+        try checkMovement(temp.appendingPathComponent("keys"))
         let library = Library(root: temp)
         let model = IslandModel(library: library, defaults: settings)
         model.add(dropped!)
@@ -246,7 +306,7 @@ enum SelfCheck {
         precondition(wait { received?.first?.provider == "Codex" }, "FSEvents: log not detected")
         precondition(alerts.count == 1)
         var output = [[SessionStep]]()
-        monitor.inspect(received!.first!.id,limit:40) { output.append($0) }
+        monitor.inspect(received!.first!.id,limit:40) { steps,_ in output.append(steps) }
         precondition(wait { output.count == 1 } && output.first?.isEmpty == true)
         let extra = "{\"type\":\"event_msg\",\"timestamp\":\"\(timestamp)\",\"payload\":{\"type\":\"agent_message\",\"message\":\"hello\"}}\n"
         let fileHandle = try FileHandle(forWritingTo:path)
@@ -254,7 +314,7 @@ enum SelfCheck {
         try fileHandle.write(contentsOf:Data(extra.utf8))
         try fileHandle.close()
         precondition(wait { output.last?.last?.text == "hello" },"selected detail did not refresh")
-        monitor.inspect(nil,limit:0) { _ in preconditionFailure("detail callback after close") }
+        monitor.inspect(nil,limit:0) { _,_ in preconditionFailure("detail callback after close") }
         print("✓ 展开会话后跟随真实文件事件更新详情")
         var prefs = AgentSources()
         prefs.disabled = [.codex]

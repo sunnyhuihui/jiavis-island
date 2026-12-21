@@ -42,7 +42,7 @@ enum Preview {
         island.animate = false
         island.sessions = [
             example("claude:fa713", "Claude Code", "审阅 API 变更", "Atlas", "等待你的操作", .waiting, 182),
-            example("codex:ba265", "Codex", "优化启动器搜索", "jiavis-island", "运行命令", .working, 792),
+            example("codex:00000000-0000-4000-8000-0000000ba265", "Codex", "优化启动器搜索", "jiavis-island", "运行命令", .working, 792),
             example("workbuddy:bfd70", "WorkBuddy", "整理本周发布记录", "Studio", "整理回复", .working, 183),
             example("gemini:c13d1", "Gemini CLI", "检查文档链接", "Docs", "本轮结束", .completed, 94)
         ]
@@ -50,6 +50,7 @@ enum Preview {
             Quota(label: "5 小时", usedPercent: 24, resetsAt: now + 9800),
             Quota(label: "7 天", usedPercent: 66, resetsAt: now + 259200)
         ]
+        island.sessions[1].cwd = "/Projects/jiavis-island"
         island.sessions[1].contextRemaining = 136_480
         let notch = ZStack(alignment:.top) {
             LinearGradient(colors:[Color(red:0.93,green:0.97,blue:1),Color(red:0.87,green:0.85,blue:1)],
@@ -64,12 +65,21 @@ enum Preview {
         island.selected = island.sessions[1]
         island.transcript = [
             SessionStep(.user,"给快速启动器加上拼音首字母搜索，保留应用原名的匹配优先级。",date:now-125),
-            SessionStep(.assistant,"我会先补一条“备忘录 → bwl”的用例，再让索引在应用列表变化时更新。",date:now-118),
             SessionStep(.tool,"Read  ·  ApplicationCatalog.swift",date:now-92),
             SessionStep(.tool,"Bash  ·  swift run IslandChecks",date:now-47),
-            SessionStep(.assistant,"首字母匹配已通过，正在确认同名应用的排序。",date:now-3)
+            SessionStep(.assistant,"""
+                ## 启动器搜索
+                已支持拼音和首字母。重名时，**应用原名**仍然优先。
+                | 输入 | 结果 | 匹配方式 |
+                | --- | --- | --- |
+                | bwl | 备忘录 | 首字母 |
+                | rili | 日历 | 全拼 |
+
+                [查看搜索测试报告](./Search.html) · [查看改动](./Sources/ApplicationCatalog.swift)
+                """,date:now-3)
         ]
         try save(IslandView(model:island),to:destination.appendingPathComponent("detail.png"))
+        try save(IslandView(model:island),to:destination.appendingPathComponent("detail-light.png"),scheme:.light)
         island.transcript.removeAll()
         island.selected = island.sessions[0]
         let row: [String:Any] = ["cwd":"/Projects/Atlas","session_id":"fa713","tool_name":"AskUserQuestion",
@@ -90,6 +100,10 @@ enum Preview {
         island.pending = []
         island.selected = nil
         island.animate = true
+        try save(WatchPage(model:island,hub:island.watch,agents:{}).toggleStyle(.switch).controlSize(.small)
+            .font(.system(size:13)).foregroundStyle(Color.letters).tint(.jade)
+            .padding(20).frame(width:550).background(Color.ink),
+            to:destination.appendingPathComponent("watch-settings.png"),scheme:.light)
         try save(AppearancePage(model:island,book:island.artwork).toggleStyle(.switch).padding(20).frame(width:530)
             .background(Color.ink),to:destination.appendingPathComponent("appearance.png"),scheme:.light)
         island.animate = false
@@ -133,7 +147,7 @@ enum Preview {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 18) {
                         HStack(spacing: 9) {
-                            Mascot(book:island.artwork,size:56)
+                            JarvisLogo(book:island.artwork,size:56)
                             Text("jiavis-island").font(.system(size: 51, weight: .bold, design: .rounded))
                         }
                         Text("贾维斯刘海工作台").font(.system(size: 27, weight: .semibold))

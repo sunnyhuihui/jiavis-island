@@ -1,5 +1,6 @@
 import AppKit
 import UserNotifications
+import CloudKit
 import IslandCore
 
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSMenuDelegate {
@@ -32,9 +33,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             return
         }
         setupEditMenu()
+        NotificationCenter.default.addObserver(self,selector:#selector(accountChanged),name:.CKAccountChanged,object:nil)
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        status.button?.image = NSImage(systemSymbolName: "rectangle.topthird.inset.filled", accessibilityDescription: "jiavis-island")
-            ?? NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: "jiavis-island")
+        status.button?.image = MascotArt.menuIcon
         status.button?.toolTip = "jiavis-island"
         status.button?.setAccessibilityLabel("jiavis-island")
         menu.delegate = self
@@ -71,14 +72,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             self.status.button?.toolTip = "jiavis-island · \(self.model.working) 进行中 · \(self.model.waiting) 待确认"
         }
         preferences.sourcesChanged = { [weak self] sources in
+            self?.model.trusted.removeAll()
+            self?.model.relay.clear()
             self?.model.closeDetail()
             self?.activity.configure(sources)
         }
-        model.inspect = { [weak self] id,limit,receive in self?.activity.inspect(id,limit:limit,receive:receive) }
+        model.inspect = { [weak self] id,limit,tools,receive in self?.activity.inspect(id,limit:limit,includeTools:tools,receive:receive) }
         let server = PromptServer(root:model.library.root,helper:preferences.installer.executable,
             received:{ [weak model] in model?.accept($0) },finished:{ [weak model] in model?.finish($0) })
         replies = server
         model.reply = { [weak server] decision,done in server?.respond(decision,completion:done) }
+        model.hookInstalled = { [weak self] in self?.preferences.installer.installed($0) == true }
         model.canSaveRule = { [weak self] in self?.preferences.canAddRule == true }
         model.saveRule = { [weak self] rule in self?.preferences.remember(rule) }
         model.channelAvailable = server.start()
@@ -139,7 +143,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         preferences.show()
     }
 
+    @objc private func accountChanged() {
+        DispatchQueue.main.async { [weak self] in
+            guard let hub = self?.model.watch, hub.usingCloud else { return }
+            hub.disconnect("iCloud 账户有变化，请核对后再连接。")
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        model.watch.disconnect()
         replies?.stop()
         activity?.stop()
         keys.stop()

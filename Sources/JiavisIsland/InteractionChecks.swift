@@ -4,8 +4,18 @@ import IslandCore
 
 extension SelfCheck {
     private static func checkAnimation() {
+        for buddy in [false,true] {
+            let day = MascotArt.body(buddy:buddy,night:false)
+            let night = MascotArt.body(buddy:buddy,night:true)
+            precondition(day != nil && night != nil && day !== night)
+            for expression in MascotArt.Expression.allCases {
+                let face = MascotArt.face(buddy:buddy,expression:expression)
+                precondition(face?.representations.first?.pixelsWide == 192)
+            }
+        }
+        precondition(MascotArt.menuIcon.size == NSSize(width:19,height:19))
         let scene = FaceView(frame:NSRect(x:0,y:0,width:28,height:28))
-        scene.update(image:nil,warm:true,animate:true,waiting:false)
+        scene.update(image:nil,buddy:true,night:false,animate:true,expression:.work)
         let window = NSWindow(contentRect:NSRect(x:0,y:0,width:28,height:28),styleMask:.borderless,
                               backing:.buffered,defer:false)
         window.contentView = scene
@@ -13,9 +23,137 @@ extension SelfCheck {
         let eyes = scene.subviews.compactMap(\.layer).first { $0.animation(forKey:"blink") != nil }
         precondition(eyes?.anchorPoint == CGPoint(x:0.5,y:0.5),"blink must stay centered on the face")
         precondition(eyes?.frame == scene.bounds,"no shift at rest")
-        scene.update(image:nil,warm:true,animate:false,waiting:false)
-        precondition(eyes?.animation(forKey:"blink") == nil,"idle companions must stop animating")
+        let layers = scene.subviews.compactMap { $0 as? NSImageView }
+        precondition(layers.count == 2 && layers[1].image === MascotArt.face(buddy:true,expression:.work))
+        scene.update(image:nil,buddy:false,night:true,animate:false,expression:.wait)
+        precondition(layers[0].image === MascotArt.body(buddy:false,night:true))
+        precondition(layers[1].image === MascotArt.face(buddy:false,expression:.wait))
+        precondition(eyes?.animation(forKey:"blink") == nil,"disabled motion must stay still")
+        scene.update(image:nil,buddy:false,night:true,animate:true,expression:.sleep)
+        precondition(layers[1].image === MascotArt.face(buddy:false,expression:.sleep))
+        precondition(layers.allSatisfy { $0.layer?.animationKeys()?.isEmpty != false },"idle companions must stop animating")
+        let custom = NSImage(size:NSSize(width:24,height:24))
+        scene.update(image:custom,buddy:false,night:false,animate:true,expression:.work)
+        precondition(layers[0].image === custom && layers[1].image == nil,"never draw eyes over a custom avatar")
+        print("✓ Jarvis 01 · 昼夜分层、三种表情、节能静止、自定义头像和菜单栏图标")
         window.contentView = nil
+    }
+
+    private static func checkTurnControls(_ model: IslandModel) {
+        let id = UUID().uuidString.lowercased()
+        var row = AgentSession(id:"codex:" + id,provider:"Codex",project:"Test",detail:"",state:.working,updatedAt:Date())
+        row.turnID = "fixture"
+        row.title = "Test thread"
+        precondition(DesktopTurn.matches(row,document:URL(string:"codex://threads/"+id),title:"",unique:false))
+        precondition(!DesktopTurn.matches(row,document:URL(string:"codex://threads/other"),title:"Test thread",unique:true))
+        precondition(!DesktopTurn.matches(row,document:URL(string:"https://example.org/threads/"+id),title:"Test thread",unique:true))
+        precondition(!DesktopTurn.matches(row,document:nil,title:"Test thread",unique:false))
+        precondition(!DesktopTurn.matches(row,document:nil,title:"Test",unique:true))
+        precondition(DesktopTurn.matches(row,document:nil,title:"Test  thread",unique:true))
+        precondition(DesktopTurn.emptyEditor("\u{feff}\n",provider:"WorkBuddy"))
+        precondition(!DesktopTurn.emptyEditor("草稿",provider:"WorkBuddy") && !DesktopTurn.emptyEditor(" ",provider:"Codex"))
+        let long = String(repeating:"x",count:8193)
+        model.relay.edit(row.id,long)
+        precondition(model.relay.drafts[row.id] == long && !TurnCommand.steer(long).valid)
+        precondition(!TurnCommand.steer(" \n").valid && !TurnCommand.steer(String(repeating:"字",count:2800)).valid)
+
+        var calls = [String]()
+        func respond(_ name: String, _ args: [String:Any]) throws -> [String:Any] {
+            calls.append(name)
+            if name == "thread/loaded/list" {
+                if args["cursor"] == nil { return ["data":["other"],"nextCursor":"next"] }
+                return ["data":[id]]
+            }
+            precondition(args["threadId"] as? String == id)
+            if name == "turn/steer" {
+                precondition(args["expectedTurnId"] as? String == "fixture")
+                precondition(args["input"] as? [[String:String]] == [["type":"text","text":"请先检查"]])
+                return ["turnId":"fixture"]
+            }
+            precondition(name == "turn/interrupt" && args["turnId"] as? String == "fixture")
+            return [:]
+        }
+        precondition(CodexTurn.deliver(.steer("请先检查"),to:row,call:respond) == .sent)
+        precondition(CodexTurn.deliver(.interrupt,to:row,call:respond) == .stopping && calls.count == 6)
+        let fail = CodexTurn.deliver(.interrupt,to:row) { name,_ in
+            calls.append(name)
+            if name == "thread/loaded/list" { return ["data":[id]] }
+            throw CodexSocket.Failure.disconnected
+        }
+        precondition(fail == .uncertain && calls.count == 8,"no second interrupt after an ambiguous response")
+        let missing = CodexTurn.deliver(.interrupt,to:row) { name,_ in
+            precondition(name == "thread/loaded/list")
+            return ["data":["other"]]
+        }
+        precondition(missing == .noConnection)
+        var other = row
+        other.turnID = "different"
+        precondition(!TurnRelay.sameTurn(row,other))
+        model.sessions = [other]
+        model.selected = row
+        model.relay.dispatch(.interrupt,item:row,route:.appServer,model:model)
+        precondition(model.relay.sending.isEmpty)
+        other.origin = "脚本"
+        precondition(!CodexTurn.eligible(other) && DesktopTurn.bundle(other) == nil)
+        other = row
+        other.state = .completed
+        precondition(CodexTurn.deliver(.interrupt,to:other,call:respond) == .changed && calls.count == 8)
+        model.sessions = []
+        model.selected = nil
+        model.relay.clear()
+        print("✓ 指引校验线程和轮次、已有草稿与重名保护，回执不明时不重试")
+    }
+
+    private static func checkTrust(root: URL) throws {
+        let suite = "app.jiavis.trust.test." + UUID().uuidString
+        let defaults = UserDefaults(suiteName:suite)!
+        defer { defaults.removePersistentDomain(forName:suite) }
+        let model = IslandModel(library:Library(root:root), defaults:defaults)
+        model.interactive = true
+        model.banners = false
+        model.sound = false
+        model.systemAlerts = false
+        var sent = [AgentDecision]()
+        model.reply = { answer,done in sent.append(answer); done(true) }
+        func request(_ id:String, _ cmd:String = "swift test", _ path:String? = nil,
+                     provider:String = "codex") -> AgentRequest {
+            AgentRequest.hook(provider:provider,event:"PermissionRequest",row:[
+                "hook_event_name":"PermissionRequest","tool_name":"Bash","session_id":id,
+                "cwd":path ?? root.path,"tool_input":["command":cmd]])!
+        }
+        let first = request("1")
+        model.sessions = [first.session]
+        model.accept(first)
+        precondition(sent.isEmpty && model.pending == [first],"manual by default")
+        model.enableTrust(first.session)
+        precondition(sent.first?.action == .once && sent.first?.id == first.id && model.pending.isEmpty)
+        let same = request("1","swift build")
+        model.accept(same)
+        precondition(sent.last?.id == same.id && sent.count == 2 && model.trustCount(first.session) == 2)
+        for other in [request("2"),request("1","pwd","/tmp/other"),request("1",provider:"claude"),
+                      request("1","sudo echo test"),request("1","security find-generic-password"),
+                      request("1","登录确认"),request("1","sign in")] {
+            model.accept(other)
+            precondition(model.pending.contains(other),"identity, directory or credentials cannot match")
+            model.finish(other.id)
+        }
+        let claude = request("s",provider:"claude")
+        model.enableTrust(claude.session)
+        let q: [String:Any] = ["cwd":root.path,"session_id":"s","tool_name":"AskUserQuestion",
+            "hook_event_name":"PreToolUse","tool_input":["questions":[["question":"Which?"]]]]
+        let ask = AgentRequest.hook(provider:"claude",event:"PreToolUse",row:q)!
+        model.accept(ask)
+        precondition(model.pending == [ask] && sent.count == 2,"no fabricated answers")
+        model.finish(ask.id)
+        model.endTrust(first.session)
+        model.accept(request("1"))
+        precondition(sent.count == 2 && model.pending.count == 1,"revoke immediately")
+        model.relay.edit(first.session.id,"draft")
+        model.hideProjects = true
+        precondition(model.relay.drafts.isEmpty)
+        precondition(model.trusted.isEmpty && model.pending.isEmpty)
+        precondition(IslandModel(library:model.library,defaults:defaults).trusted.isEmpty,"never persist trust")
+        print("✓ Session trust is explicit, isolated, revocable and never answers questions")
     }
 
     static func checkModel(_ base: URL, _ defaults: UserDefaults) throws {
@@ -23,10 +161,19 @@ extension SelfCheck {
         try LocalData.ensure(root)
         let model = IslandModel(library:Library(root:root),defaults:defaults)
         checkAnimation()
+        checkTurnControls(model)
         let sample = root.appendingPathComponent("avatar-sample.png")
         let picture = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:800,pixelsHigh:400,bitsPerSample:8,
             samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0)!
         try picture.representation(using:.png,properties:[:])!.write(to:sample)
+        precondition(InlinePicture.Source.file(sample).load()?.width == 800)
+        precondition(InlinePicture.Source.mayPreview(root.appendingPathComponent(".codex/attachments/one/image.png"),home:root))
+        precondition(!InlinePicture.Source.mayPreview(root.appendingPathComponent(".codex/auth/image.png"),home:root))
+        precondition(!InlinePicture.Source.mayPreview(root.appendingPathComponent(".codex/attachments/.private/image.png"),home:root))
+        precondition(!InlinePicture.Source.mayPreview(URL(fileURLWithPath:"/Volumes/Share/item.png")))
+        let alias = root.appendingPathComponent("shortcut.png")
+        try FileManager.default.createSymbolicLink(at:alias,withDestinationURL:sample)
+        precondition(InlinePicture.Source.file(alias).load() == nil)
         for name in Bridge.providers.keys where name != "custom" {
             precondition(model.artwork.icon(name) != nil,"missing packaged icon for \(name)")
         }
@@ -48,13 +195,15 @@ extension SelfCheck {
         try restored.set(nil,for:"claude")
         precondition(Artwork(root:root).icon("claude") != nil)
         let oldMode = model.mascotStyle
-        model.mascotStyle = .duo
-        precondition(IslandModel(library:Library(root:root),defaults:defaults).mascotStyle == .duo)
+        precondition(oldMode == .duo)
+        model.mascotStyle = .automatic
+        precondition(IslandModel(library:Library(root:root),defaults:defaults).mascotStyle == .automatic)
         model.mascotStyle = oldMode
         print("✓ 10 个 Agent 图标、自定义图像缩放与重载、错误输入、默认恢复和头像模式")
 
         var answers = [AgentDecision.Action]()
         model.reply = { answer,finish in answers.append(answer.action); finish(true) }
+        try checkTrust(root:model.library.root)
         let row = ["session_id":"sample","cwd":root.path]
         let request = AgentRequest.question(provider:"deepseek",row:row,data:Data(#"{"question":"Help?"}"#.utf8))!
         precondition(!model.interactive)
@@ -64,18 +213,18 @@ extension SelfCheck {
         model.expanded = true
         model.accept(request)
         precondition(model.waiting == 1 && model.visible.first?.id == "deepseek:sample")
-        var late: (([SessionStep]) -> Void)?
-        model.inspect = { id,_,result in if id != nil { late = result } }
+        var late: (([SessionStep],Bool) -> Void)?
+        model.inspect = { id,_,_,result in if id != nil { late = result } }
         model.openSession(request.session)
-        late?([SessionStep(.assistant,"text")])
-        precondition(model.transcript.count == 1 && model.locked)
+        late?([SessionStep(.assistant,"text")],true)
+        precondition(model.transcript.count == 1 && model.locked && model.hasEarlier)
         let entry = AgentRequest.entry(provider:"deepseek",row:row,kind:.user,text:"local")!
         for _ in 0..<50 { model.accept(entry) }
         precondition(model.ephemeral[request.session.id]?.count == 40,"bounded script messages")
         model.hideProjects = true
-        late?([SessionStep(.assistant,"stale")])
+        late?([SessionStep(.assistant,"stale")],true)
         model.accept(entry)
-        precondition(model.ephemeral.isEmpty && model.transcript.isEmpty && model.pending.isEmpty &&
+        precondition(model.ephemeral.isEmpty && model.transcript.isEmpty && !model.hasEarlier && model.pending.isEmpty &&
                      model.selected == nil && answers.dropLast().last == .handoff,"privacy cancels and discards")
         model.hideProjects = false
         model.interactive = false
@@ -146,6 +295,32 @@ extension SelfCheck {
         server.respond(AgentDecision(pending["codex:one"]!.id,.once))
         let yes = try result(allow)["decision"] as? [String:String]
         precondition(yes == ["behavior":"allow"])
+        let suite = "app.jiavis.server.test." + UUID().uuidString
+        let local = UserDefaults(suiteName:suite)!
+        defer { local.removePersistentDomain(forName:suite) }
+        let model = IslandModel(library:Library(root:root),defaults:local)
+        model.interactive = true
+        model.systemAlerts = false
+        model.sound = false
+        model.banners = false
+        model.reply = { server.respond($0,completion:$1) }
+        model.sessions = [one.session]
+        model.enableTrust(one.session)
+        let previous = pending["codex:one"]!.id
+        let automatic = try start(["hook","codex","PermissionRequest"],tool)
+        precondition(wait { pending["codex:one"]?.id != previous })
+        model.accept(pending["codex:one"]!)
+        let allowed = try result(automatic)["decision"] as? [String:String]
+        precondition(allowed == ["behavior":"allow"] && model.trustCount(one.session) == 1 && model.pending.isEmpty)
+        var interactive = tool
+        interactive["tool_input"] = ["command":"sudo -v"]
+        let requiresPerson = try start(["hook","codex","PermissionRequest"],interactive)
+        precondition(wait { pending["codex:one"]?.input.contains("sudo -v") == true })
+        model.accept(pending["codex:one"]!)
+        precondition(model.pending.count == 1 && requiresPerson.0.isRunning)
+        model.handoffAll()
+        let manual = try result(requiresPerson)
+        precondition(manual.isEmpty && model.trusted.isEmpty)
         let handoff = try start(["hook","claude","PreToolUse"],ask)
         precondition(wait { pending["claude:two"]?.id != two.id })
         server.respond(AgentDecision(pending["claude:two"]!.id,.handoff))
