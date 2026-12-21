@@ -6,7 +6,7 @@ import IslandCore
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSMenuDelegate {
     private let model: IslandModel
     private let keys: HotKeys
-    private let launcher: Launcher
+    private var launcher: Launcher?
     private let home: URL
     private var panel: IslandPanel!
     private var preferences: Preferences!
@@ -20,7 +20,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model = IslandModel(library: library)
         home = FileManager.default.homeDirectoryForCurrentUser
         keys = HotKeys()
-        launcher = Launcher(library: library, artwork:model.artwork)
         super.init()
     }
 
@@ -42,21 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         status.menu = menu
         panel = IslandPanel(model)
         preferences = Preferences(model: model, hotkeys: keys, home: home)
-        keys.toggle = { [weak self] in self?.toggleLauncher() }
-        keys.preview = { [weak self] in
-            guard let self else { return }
-            if self.model.expanded { self.panel.collapse() }
-            self.launcher.show(preview:true)
-        }
-        keys.endPreview = { [weak launcher] in launcher?.finishPreview(commit:$0) }
-        keys.perform = { [weak self] action in
-            guard let self else { return }
-            self.launcher.perform(action)
-            if self.model.expanded { self.panel.collapse() }
-        }
-        keys.actionsChanged = { [weak launcher] in launcher?.optionActions = $0 }
-        launcher.bindingsChanged = { [weak keys] in keys?.updateBindings($0) }
-        keys.start(bindings:Set(launcher.bindings.keys))
+        model.launcherChanged = { [weak self] in self?.configureLauncher($0) }
+        configureLauncher(model.launcherEnabled)
         model.openLauncher = { [weak self] in self?.toggleLauncher() }
         model.openSettings = { [weak self] in self?.settings() }
         model.openIntegrations = { [weak self] in
@@ -64,7 +50,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             self?.preferences.show(agents: true)
         }
         model.refresh = { [weak self] in self?.activity.rescan() }
-        launcher.onSettings = { [weak self] in self?.settings() }
         if Bundle.main.bundleIdentifier != nil { UNUserNotificationCenter.current().delegate = self }
         activity = ActivityMonitor(home: home, root: model.library.root) { [weak self] values, notices in
             guard let self else { return }
@@ -87,9 +72,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.saveRule = { [weak self] rule in self?.preferences.remember(rule) }
         model.channelAvailable = server.start()
         activity.start()
-        launcher.indexApplications()
         if model.library.hasLoadError { showError(ShortcutError.corruptData) }
         if keys.issue != nil { settings() } else { model.introduce(keys.summary) }
+    }
+
+    private func configureLauncher(_ enabled: Bool) {
+        guard enabled else {
+            keys.stop()
+            launcher?.shutdown()
+            launcher = nil
+            return
+        }
+        let launcher = Launcher(library: model.library, artwork: model.artwork)
+        self.launcher = launcher
+        keys.toggle = { [weak self] in self?.toggleLauncher() }
+        keys.preview = { [weak self, weak launcher] in
+            guard let self, let launcher else { return }
+            if self.model.expanded { self.panel.collapse() }
+            launcher.show(preview:true)
+        }
+        keys.endPreview = { [weak launcher] in launcher?.finishPreview(commit:$0) }
+        keys.perform = { [weak self, weak launcher] action in
+            guard let self, let launcher else { return }
+            launcher.perform(action)
+            if self.model.expanded { self.panel.collapse() }
+        }
+        keys.actionsChanged = { [weak launcher] in launcher?.optionActions = $0 }
+        launcher.bindingsChanged = { [weak keys] in keys?.updateBindings($0) }
+        launcher.onSettings = { [weak self] in self?.settings() }
+        keys.start(bindings:Set(launcher.bindings.keys))
+        launcher.indexApplications()
     }
 
     private func setupEditMenu() {
@@ -115,7 +127,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         menu.removeAllItems()
         menu.addItem(withTitle: "jiavis-island   ·   \(model.working) 进行中", action: nil, keyEquivalent: "")
         menu.addItem(.separator())
-        menu.addItem(ActionItem("快速启动    " + keys.summary, symbol: "keyboard") { [weak self] in self?.toggleLauncher() })
+        if model.launcherEnabled {
+            menu.addItem(ActionItem("快速启动    " + keys.summary, symbol: "keyboard") { [weak self] in self?.toggleLauncher() })
+        }
         menu.addItem(ActionItem("Agent 会话", symbol: "waveform") { [weak self] in self?.panel.expand(.activity, locked: true) })
         menu.addItem(ActionItem("暂存区    \(model.shelf.count)", symbol: "tray") { [weak self] in self?.panel.expand(.shelf, locked: true) })
         menu.addItem(ActionItem("添加文件…", symbol: "plus") { [weak self] in self?.model.chooseFiles() })
@@ -128,18 +142,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !launcher.isVisible { toggleLauncher() }
+        if let launcher {
+            if !launcher.isVisible { toggleLauncher() }
+        } else if !model.expanded && NSApp.keyWindow == nil {
+            panel.expand(.activity, locked: true)
+        }
         return true
     }
 
     private func toggleLauncher() {
+        guard let launcher else { return }
         panel.collapse()
         launcher.show()
     }
 
     private func settings() {
         panel.collapse()
-        launcher.hide()
+        launcher?.hide()
         preferences.show()
     }
 
@@ -154,8 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.watch.disconnect()
         replies?.stop()
         activity?.stop()
-        keys.stop()
-        launcher.hide()
+        configureLauncher(false)
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,

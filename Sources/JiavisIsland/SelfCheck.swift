@@ -47,6 +47,49 @@ enum SelfCheck {
         window.contentView = nil
     }
 
+    private static func launcherSettings(_ root: URL, suite: String) throws {
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func load() -> IslandModel {
+            IslandModel(library: Library(root: root), defaults: defaults)
+        }
+        let model = load()
+        let inactive = HotKeys(settings: defaults)
+        precondition(!model.launcherEnabled && !inactive.isRunning)
+        inactive.record()
+        inactive.register(.standard)
+        inactive.updateBindings([18])
+        precondition(!inactive.recording && inactive.actions.isEmpty && !inactive.listening)
+        precondition(defaults.object(forKey: "shortcut") == nil && !load().launcherEnabled)
+        model.introduce(inactive.summary)
+        precondition(model.introduction == "查看 Agent 会话")
+        var transitions: [Bool] = []
+        model.launcherChanged = { transitions.append($0) }
+        model.launcherEnabled = true
+        model.launcherEnabled = true
+        precondition(load().launcherEnabled && model.introduction == nil && transitions == [true])
+        let target = try LinkTarget(website: "https://example.org")
+        try model.library.bind(18, target: target)
+        let saved = Shortcut(code: 38, modifiers: NSEvent.ModifierFlags.command.rawValue)
+        defaults.set(try JSONEncoder().encode(saved), forKey: "shortcut")
+        defaults.set(true, forKey: "soloShortcutVersion")
+        defaults.set(false, forKey: "optionDirect")
+        defaults.set(true, forKey: "optionWindows")
+        model.launcherEnabled = false
+        precondition(transitions == [true, false])
+        let restarted = load()
+        precondition(!restarted.launcherEnabled, "a saved shortcut cannot override an explicit opt-out")
+        restarted.launcherEnabled = true
+        let restored = HotKeys(settings: defaults)
+        precondition(restored.binding == saved && !restored.directEnabled && restored.windowsEnabled)
+        precondition(load().library.bindings[18] == target)
+        defaults.removeObject(forKey: "launcherEnabled")
+        precondition(load().launcherEnabled, "keep the launcher for existing installations")
+        defaults.removeObject(forKey: "soloShortcutVersion")
+        precondition(load().launcherEnabled, "retain pre-migration shortcuts")
+        print("✓ 新装默认关闭、旧版迁移、重启保持选择和键位保留")
+    }
+
     private static func directKeys(_ keys: HotKeys, shortcut: Shortcut) {
         let blocker = GlobalHotKeys()
         blocker.start()
@@ -112,6 +155,35 @@ enum SelfCheck {
         keys.updateBindings([code])
         keys.directEnabled = false
         precondition(keys.actions.isEmpty && blocker.install(chord), "opt-out releases all direct shortcuts")
+        blocker.retain([])
+        keys.directEnabled = true
+        keys.windowsEnabled = true
+        let windows = Shortcut.option(Keyboard.grave)
+        let ownsWindows = keys.actions[Keyboard.grave] == .windows
+        var advertised = keys.actions
+        keys.actionsChanged = { advertised = $0 }
+        keys.stop()
+        precondition(!keys.isRunning && !keys.isRegistered && !keys.listening && !keys.recording)
+        precondition(keys.actions.isEmpty && advertised.isEmpty && keys.conflicts.isEmpty && keys.issue == nil)
+        precondition(blocker.install(shortcut) && blocker.install(chord), "master switch releases both kinds of shortcuts")
+        if ownsWindows { precondition(blocker.install(windows), "master switch releases App Exposé") }
+        keys.updateBindings([code])
+        keys.register(shortcut)
+        keys.record()
+        precondition(!keys.recording && keys.issue == nil && keys.conflicts.isEmpty)
+        blocker.retain([])
+        for _ in 0..<3 {
+            keys.start(bindings: [code])
+            precondition(keys.isRegistered && advertised[code] == .target(code))
+            if ownsWindows { precondition(advertised[Keyboard.grave] == .windows) }
+            keys.record()
+            keys.stop()
+            keys.stop()
+            precondition(!keys.recording && advertised.isEmpty && !keys.isRegistered)
+            precondition(blocker.install(shortcut) && blocker.install(chord), "stopping while recording leaves keys free")
+            blocker.retain([])
+        }
+        print("✓ 总开关释放全局快捷键、直达与窗口键，录制中关闭和反复开关")
         print("✓ 按键去重、快速连按、冲突隔离、录制恢复、绑定和释放")
     }
 
@@ -182,6 +254,7 @@ enum SelfCheck {
             try? FileManager.default.removeItem(at: temp)
             settings.removePersistentDomain(forName: suite)
         }
+        try launcherSettings(temp.appendingPathComponent("launcher"), suite: suite + ".launcher")
         try checkModel(temp,settings)
         try checkReplies(temp)
         try watch()

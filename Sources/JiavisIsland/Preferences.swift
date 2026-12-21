@@ -232,6 +232,18 @@ struct PreferencesView: View {
     private var launch: some View {
         Group {
             group {
+                row("启用全局启动器", $model.launcherEnabled)
+                note(model.launcherEnabled
+                     ? "关闭后立即释放所有启动器快捷键，保留当前键位和绑定。"
+                     : "开启后可用快捷键打开应用、文件和网页，或查看当前应用的窗口。关闭时不占用 Option 或其他快捷键。")
+            }
+            if model.launcherEnabled { launchControls }
+        }
+    }
+
+    private var launchControls: some View {
+        Group {
+            group {
                 HStack {
                     Text("全局启动键")
                     Spacer()

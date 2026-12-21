@@ -51,6 +51,7 @@ private extension SoloModifier {
 
 final class HotKeys: ObservableObject {
     private let global = GlobalHotKeys()
+    private(set) var isRunning = false
     private var carbonKey: Shortcut?
     private var holdTask: DispatchWorkItem?
     private var boundCodes = Set<UInt16>()
@@ -97,18 +98,20 @@ final class HotKeys: ObservableObject {
 
     private func trigger(_ shortcut: Shortcut) {
         cancelGesture()
-        guard !recording, NSApp.modalWindow == nil else { return }
+        guard isRunning, !recording, NSApp.modalWindow == nil else { return }
         if shortcut == carbonKey { toggle() }
         else if shortcut == .option(shortcut.code), let action = actions[shortcut.code] { perform(action) }
     }
 
     func start(bindings: Set<UInt16> = []) {
+        guard !isRunning else { return }
+        isRunning = true
         boundCodes = bindings
         global.perform = { [weak self] in self?.trigger($0) }
         global.start()
         local = NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.flagsChanged,.leftMouseDown,.rightMouseDown,.scrollWheel]) {
             [weak self] event in
-            guard let self, !self.recording else { return event }
+            guard let self, self.isRunning, !self.recording else { return event }
             if !self.listening {
                 if event.type == .flagsChanged { self.handleFlags(event) }
                 else if self.binding.solo != nil { self.cancelGesture() }
@@ -130,7 +133,7 @@ final class HotKeys: ObservableObject {
 
     /// Reconcile only on settings and binding changes, never on individual keystrokes.
     private func syncKeys() {
-        guard !recording else { return }
+        guard isRunning, !recording else { return }
         var map = OptionAction.map(boundCodes, direct:directEnabled, windows:windowsEnabled)
         var main: Shortcut? = binding.solo == nil ? binding : nil
         if binding.solo != nil, !listening {
@@ -161,6 +164,7 @@ final class HotKeys: ObservableObject {
     }
 
     func register(_ value: Shortcut) {
+        guard isRunning else { return }
         cancelRecording()
         issue = nil
         if value.solo == nil && !global.install(value) {
@@ -181,6 +185,7 @@ final class HotKeys: ObservableObject {
     }
 
     func record() {
+        guard isRunning else { return }
         if recording { cancelRecording(); return }
         recording = true
         cancelGesture()
@@ -246,6 +251,7 @@ final class HotKeys: ObservableObject {
     }
 
     private func handleFlags(_ event: NSEvent) {
+        guard isRunning else { return }
         global.modifiersChanged(event.modifierFlags)
         guard !recording, let selected = binding.solo, NSApp.modalWindow == nil else { cancelGesture(); return }
         holdTask?.cancel()
@@ -254,12 +260,15 @@ final class HotKeys: ObservableObject {
         let released = Self.detect(event, using:&detector)
         if held { endPreview(released == selected); return }
         if released == selected {
-            DispatchQueue.main.async { [weak self] in self?.toggle() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isRunning else { return }
+                self.toggle()
+            }
             return
         }
         guard selected == .option, detector.pendingOption else { return }
         let task = DispatchWorkItem { [weak self] in
-            guard let self else { return }
+            guard let self, self.isRunning else { return }
             self.holdTask = nil
             let flags = NSEvent.modifierFlags.intersection([.command,.option,.control,.shift,.function])
             guard flags == .option, NSEvent.pressedMouseButtons == 0, NSApp.modalWindow == nil,
@@ -271,6 +280,7 @@ final class HotKeys: ObservableObject {
     }
 
     func requestAccess() {
+        guard isRunning else { return }
         if !CGPreflightListenEventAccess() { _ = CGRequestListenEventAccess() }
         register(binding)
     }
@@ -319,10 +329,17 @@ final class HotKeys: ObservableObject {
     }
 
     func stop() {
+        guard isRunning else { return }
+        // Cancelling a recording normally restores hotkeys. Do not re-register during shutdown.
+        isRunning = false
         cancelRecording()
         stopModifier()
         if let local { NSEvent.removeMonitor(local); self.local = nil }
         global.stop()
         carbonKey = nil
+        conflicts = []
+        issue = nil
+        actions = [:]
+        actionsChanged(actions)
     }
 }

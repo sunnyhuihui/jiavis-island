@@ -60,16 +60,25 @@ struct IslandView: View {
                         IconButton("doc.on.clipboard", "从剪贴板添加文件或网址") { model.pasteFiles() }
                         IconButton("plus", "添加文件或文件夹") { model.chooseFiles() }
                     }
-                    IconButton("keyboard", "快速启动") { model.openLauncher() }
+                    if model.launcherEnabled {
+                        IconButton("keyboard", "快速启动") { model.openLauncher() }
+                    }
                 }.padding(.horizontal, 24).frame(height: 48)
                 Divider().overlay(Color.line).padding(.horizontal, 20)
                 if model.tab == .activity { ActivityList(model: model) }
                 else { ShelfList(model: model).padding(.horizontal,9) }
-            } else if let shortcut = model.introduction {
-                Button { model.openLauncher() } label: {
+            } else if let hint = model.introduction {
+                Button {
+                    if model.launcherEnabled { model.openLauncher() }
+                    else { model.show(.activity, true) }
+                } label: {
                     HStack(spacing: 10) {
-                        KeyHint(shortcut)
-                        Text("打开启动器").fontWeight(.medium)
+                        if model.launcherEnabled {
+                            KeyHint(hint)
+                            Text("打开启动器").fontWeight(.medium)
+                        } else {
+                            Label(hint, systemImage: "waveform").fontWeight(.medium)
+                        }
                         Spacer()
                         Image(systemName: "tray.and.arrow.down").foregroundStyle(Color.lavender)
                         Text("拖文件到刘海暂存").foregroundStyle(Color.muted)
