@@ -915,4 +915,64 @@ try fixture("Watch · least disclosure, scope, deadlines and stale clicks") { ro
     }
 }
 
+try fixture("GitHub release selection and package integrity") { root in
+    let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    let name = "jiavis-island-0.10.0-universal.dmg"
+    let package = "https://github.com/sunnyhuihui/jiavis-island/releases/download/v0.10.0/" + name
+    let asset: [String: Any] = ["name": name, "state": "uploaded", "size": 3, "digest": "sha256:" + digest,
+                                "browser_download_url": package]
+    func item(_ version: String, _ file: [String: Any] = [:], draft: Bool = false, preview: Bool = true) -> [String: Any] {
+        ["tag_name": "v" + version, "body": "## 变化\n- **更新** [说明](https://example.org)",
+         "draft": draft, "published_at": "2026-12-21", "prerelease": preview, "assets": [file.isEmpty ? asset : file]]
+    }
+    func select(_ items: [[String: Any]], from current: String = "0.9.0") throws -> IslandRelease? {
+        try IslandRelease.latest(in: JSONSerialization.data(withJSONObject: items), after: current)
+    }
+    let feed = [item("0.10.0"), item("0.11.0", draft: true), item("0.99.1-rc.1"),
+                item("0.09.999"), item("0.9.5"), item("1.0.0")]
+    let result = try select(feed)!
+    check(result.version == "0.10.0" && result.preview, "compare numeric components, ignore drafts and channel changes")
+    check(result.notes == "变化\n- 更新 说明", "show release text, not remote content")
+    check(result.dmg.absoluteString == package && result.canDownload, "download only the matching public dmg")
+    try check(select(feed, from: "0.10.0") == nil, "same version is current")
+    try check(select([item("0.7.1")]) == nil, "never downgrade")
+    try check(select([item("2.0.0")], from: "1.0.0") == nil, "stable users never enter previews")
+    try check(select([item("1.0.0", preview: false)])?.version == "1.0.0", "allow graduation to stable")
+    rejects("invalid installed version") { _ = try select(feed, from: "dev") }
+    rejects("invalid release data") { _ = try IslandRelease.latest(in: Data("oops".utf8), after: "0.7.1") }
+    for (key, value) in ["name": "other.zip", "state": "new", "digest": "sha256:test",
+                         "browser_download_url": "https://example.org/" + name] {
+        var bad = asset
+        bad[key] = value
+        try check(select([item("0.10.0", bad)])?.canDownload == false, "reject invalid asset \(key)")
+    }
+    var large = asset
+    large["size"] = IslandRelease.maxSize + 1
+    try check(select([item("0.10.0", large)])?.canDownload == false, "skip oversized packages")
+    let file = root.appendingPathComponent(name)
+    try Data("abc".utf8).write(to: file)
+    check(result.verifies(file), "known good bytes")
+    let link = root.appendingPathComponent("link.dmg")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+    check(!result.verifies(link), "reject cache symlinks")
+    try Data("abd".utf8).write(to: file)
+    check(!result.verifies(file), "same length does not imply integrity")
+    let xml = """
+    <feed xmlns="http://www.w3.org/2005/Atom"><entry>
+    <link href="https://example.org/releases/tag/v0.99.0"/></entry><entry>
+    <link href="https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.10.0"/>
+    <content type="html">&lt;p&gt;新增&lt;strong&gt;更新&lt;/strong&gt;&lt;/p&gt;</content>
+    </entry></feed>
+    """
+    let alt = try IslandRelease.latestPreview(atom: Data(xml.utf8), after: "0.9.0")!
+    check(alt.notes == "新增更新" && alt.version == result.version && !alt.canDownload, "plain preview notes and pinned repository")
+    let sums = "\(digest)  \(name)\n"
+    check(alt.withChecksums(Data(sums.utf8)).canDownload, "accept checksum for the exact asset")
+    check(!alt.withChecksums(Data((sums + sums).utf8)).canDownload, "reject ambiguous checksums")
+    check(!alt.withChecksums(Data("\(digest)  \(name).zip".utf8)).canDownload, "reject unrelated checksums")
+    rejects("no external entities") {
+        _ = try IslandRelease.latestPreview(atom: Data(("<!DOCTYPE feed>" + xml).utf8), after: "0.9.0")
+    }
+}
+
 print("✓ Single modifier taps, chords and cancellation\nPASS · \(count) checks")
