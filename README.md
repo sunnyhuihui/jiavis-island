@@ -1,5 +1,9 @@
 # jiavis-island
 
+**0.7.0 预览版** · [下载 Mac 通用 DMG](https://github.com/sunnyhuihui/jiavis-island/releases/download/v0.7.0/jiavis-island-0.7.0-universal.dmg) · [版本说明与校验值](https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.7.0) · [Watch 模拟器演示](https://github.com/sunnyhuihui/jiavis-island/releases/download/v0.7.0/Jarvis-Watch-0.7.0.mp4)
+
+Mac 包使用临时签名，尚未通过 Apple 公证，首次打开可能被拦截。[安装前请读](#安装) · Apple Watch 开发版需单独用 Xcode 安装。
+
 ![jiavis-island 贾维斯刘海工作台，展示待确认、进行中、已完成会话和 Codex 剩余额度](docs/images/cover.png)
 
 **macOS 13+ · Apple Silicon 与 Intel · Swift / AppKit / SwiftUI · [MIT](LICENSE)**
@@ -8,14 +12,42 @@
 
 <p align="center"><img src="docs/images/notch.png" alt="工作中的 Jarvis 和小伙伴，橙色数字表示有一条请求等待处理" width="540"></p>
 
-[安装](#安装) · [查看会话](#查看会话) · [审批与回复](#审批与回复) · [暂存与历史](#暂存与历史) · [更换头像](#更换头像) · [快速启动](#快速启动) · [接入指南](docs/integrations.md) · [隐私和卸载](docs/privacy.md)
+[安装](#安装) · [Apple Watch](docs/watch.md) · [查看会话](#查看会话) · [审批与回复](#审批与回复) · [暂存与历史](#暂存与历史) · [更换头像](#更换头像) · [快速启动](#快速启动) · [接入指南](docs/integrations.md) · [隐私和卸载](docs/privacy.md)
+
+## Apple Watch
+
+抬腕查看任务提醒。对于可以完整核对的查询或文档读取，直接允许一次或拒绝。其他请求回 Mac 处理。可以在表上设置 5、15 或 30 分钟后提醒。
+
+<p align="center">
+  <img src="docs/images/watch-home.png" alt="连接 Mac 或离线体验" width="196">
+  <img src="docs/images/watch-request.png" alt="查看项目、命令与剩余确认时间" width="196">
+  <img src="docs/images/watch-receipt.png" alt="核对 Mac 处理回执" width="196">
+</p>
+
+以上为模拟器示例。watchOS 10+ 开发版可在前台连接同一局域网中的 Mac（macOS 15+），支持定时提醒。腕上答复默认关闭，需单独启用 Codex 或 Claude Code 审批接入。iCloud 后台推送需另配签名和容器。真机安装、送达与回执仍待验证。
+
+[安装、配对与权限](docs/watch.md) · [上架步骤](docs/publishing.md) · [产品路线](docs/roadmap.md)
 
 ## 安装
+
+### Mac 直接安装
+
+适用于 macOS 13 及以上的 Apple Silicon 或 Intel Mac。只使用 Mac 版，下载一个 DMG 就够了，无需 Xcode 或 Apple 开发者账号。
+
+1. 从 [v0.7.0 下载页](https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.7.0) 获取 `jiavis-island-0.7.0-universal.dmg`。下方的 Source code 是源码。
+2. 如已安装，先从菜单栏退出旧版。打开 DMG，将 `jiavis-island.app` 拖到「应用程序」。原来装在 `~/Applications` 的用户请在原位置替换，避免启动两份。
+3. 推出磁盘镜像，从安装目录打开应用。移到屏幕顶部展开工作台，或用菜单栏打开「快速启动」。按需启用快捷键、通知或 Agent 接入。
+
+**首次打开**　此预览版使用 ad hoc 临时签名，未使用 Developer ID 签名，未公证。仅在确认来源可信、设备策略允许且系统提供该选项时，按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 在「系统设置 → 隐私与安全性」中为此应用选择「仍要打开」。受管理设备请遵循单位要求。遇到损坏或恶意软件警告请停止安装。
+
+如需核对下载完整性，在下载目录运行 `shasum -a 256 jiavis-island-0.7.0-universal.dmg`，与同一版本下载页的 `SHA256SUMS` 比对。校验值不能代替开发者签名或公证。
+
+### 从源码安装
 
 准备好 Xcode 或 Apple Command Line Tools，使用 Swift 5.9 及以上版本和 macOS 14 或更新的 SDK。在终端执行以下命令。
 
 ```sh
-git clone https://github.com/sunnyhuihui/jiavis-island.git
+git clone --branch v0.7.0 https://github.com/sunnyhuihui/jiavis-island.git
 cd jiavis-island
 make install
 ```
@@ -28,14 +60,20 @@ make install
 
 <p>
   <img src="docs/images/activity.png" alt="会话状态、已用时间和套餐剩余额度" width="46%">
-  <img src="docs/images/detail.png" alt="展开会话，查看本轮公开对话和工具调用" width="46%">
+  <img src="docs/images/detail.png" alt="查看本轮对话、表格和文件卡片，在底部补充指引" width="46%">
 </p>
 
-悬停或单击刘海左侧查看会话，点击图钉固定面板。待确认排在前面，可筛选进行中和待确认的任务。点一行展开公开对话、工具调用和结果状态，默认跟随最新消息。点右上角箭头尝试跳回 Codex 线程、唤起 WorkBuddy 或打开项目目录。右键可复制 ID 或定位项目。工作台可以在完成、等待确认和出错时给出刘海提示、声音或系统通知。
+悬停或单击刘海左侧查看会话，点击图钉固定面板。待确认排在前面，可筛选进行中和待确认的任务。点一行查看提问和回复，默认跟随最新消息。「显示工具」只影响本次打开的会话。点右上角箭头尝试跳回 Codex 线程、唤起 WorkBuddy 或打开项目目录。右键可复制 ID 或定位项目。工作台可以在完成、等待确认和出错时给出刘海提示、声音或系统通知。
 
 - **处理时长**从本轮开始计算。进行中和等待确认按秒刷新，结束后保留用时。缺少起点时显示「至少」或最近更新时间。计时不会触发日志扫描。
 - **剩余额度**使用最近有效的 Codex 套餐窗口快照。已用 66% 时显示剩余 34%，进度条同步缩短。低于或等于 25% 时显示黄色，低于或等于 10% 时显示红色。重置时间已过就隐藏旧窗口。
 - **上下文 token**可将鼠标悬停在有数据的 Codex 会话上查看，也可右键查看。按该会话的上下文窗口减去最近一次占用估算，和套餐余额分开显示。客户端没有提供套餐剩余 token 总数。
+
+### 查看文件、补充指引或停止
+
+- 对话支持 Markdown、常用 HTML 排版、表格和代码复制。点本地文件卡片可快速查看，右键可添加到暂存区。图片在本机生成缩略图，外部链接需主动打开。
+- 在进行中的 Codex 或 WorkBuddy 会话底部输入指引，按 **⌘↩** 或点击发送。草稿按会话保存在内存中。点「停止」只请求中断对应任务。
+- Codex 优先使用已加载目标线程的本机 App Server。桌面控制需要 macOS 辅助功能权限，且客户端已打开目标会话并提供可识别的输入框与按钮。显示「复制并前往」或「前往停止」时，需要在客户端完成操作。[查看浅色示例](docs/images/detail-light.png) · [控制条件与排错](docs/integrations.md#补充指引与停止)
 
 ## 审批与回复
 
@@ -48,7 +86,9 @@ make install
 
 - **待确认**会优先显示。点「去处理」查看命令、文档路径或代码改动，选择拒绝并填写原因、允许一次，或交回原客户端。
 - **Claude Code 提问**支持单选、多选、连续多个问题和自由回答。没有客户端回传通道时仅提供提醒与跳转。
-- **以后允许**只对同一项目、路径和内容完全相同的 Claude Code 普通文档读取开放，需再次确认。不会自动放行命令、写入或删除。
+- **以后允许**只对同一项目、路径和内容完全相同的 Claude Code 普通文档读取开放，需再次确认。这条文档规则不会放行命令、写入或删除。
+
+**本次会话托管**默认关闭。在接入审批的 Codex 或 Claude Code 会话上点右键，或点详情页的盾牌，核对项目和会话后开启。托管会自动批准该会话当前和后续的权限请求，**包括执行命令、改写或删除文件**。问题和识别出的身份验证仍需手动处理。只对可信任务开启，点盾牌可停止，退出工作台后失效。
 
 回复默认关闭。主动开启后，单次请求最多等待 85 秒。超时、离线或启用隐私模式时，决定权交回原客户端。详细限制见[接入指南](docs/integrations.md)。
 
@@ -67,7 +107,7 @@ make install
 
 <p align="center"><img src="docs/images/appearance.png" alt="外观、头像显示方式、自定义上传与恢复默认" width="550"></p>
 
-「设置 → 外观与图标」可切换跟随系统、浅色、深色。刘海可按活动量切换头像，也能固定单人、双人或优先显示活跃 Agent 图标。默认的 Jarvis 和小伙伴在工作时眨眼、等待时轻跳，系统减弱动态效果或低电量模式下停止动画。
+「设置 → 外观与图标」可切换跟随系统、浅色、深色。默认显示 [Jarvis 01](docs/design/README.md) 双人头像，可选单人、按活动量自动切换或优先显示活跃 Agent 图标。工作时眨眼，待确认时轻跳，空闲时闭眼静止。低电量或系统开启「减弱动态效果」时停止动画。
 
 选择 Jarvis、小伙伴或某个 Agent，再点「选择图片…」即可单独换图。支持 PNG、JPEG、HEIC、WebP、GIF 首帧，最大 16 MB。仅在本机保存最长边 256 像素的图像副本，可随时恢复默认。
 
@@ -89,6 +129,8 @@ make install
 | 从访达拖到键帽 | 直接绑定应用、文件或文件夹 |
 
 ![按下空键后，应用选择器悬浮在键位旁，优先显示运行中的应用](docs/images/picker.png)
+
+点「编辑」可让键盘保持在前。从访达拖入一个或多个应用，第一项绑定到落点，后续项目按键盘顺序填入空位。空位不足会保留原布局。把 3 拖到 4，两个应用就会交换快捷键，拖到空键则移动绑定。
 
 刚开始使用时可以按住 Option 对照键盘，再按 1。熟悉键位后直接按 ⌥1 即可。保持 Option 按下时，松开 1 再按 1 也能切换。文件、文件夹和网页每次都按普通打开处理。
 
@@ -118,7 +160,7 @@ make install
 
 四种本地来源可独立开关和更改目录。列表展示最近 24 小时内的活动，超过 15 分钟未更新的活跃会话降为空闲。已完成表示客户端报告本轮结束，测试和部署结果请回到原工具核对。
 
-模型接入不读取网页对话或账户凭据，需在自己的程序中调用适配器。**自动确认默认关闭**，仅 Claude Code 指定项目中指定文档的 `Read` 请求可按规则放行，路径、大小和 SHA-256 等均需匹配。退出界面后已安装的 Hook 仍可运行。详见[接入和故障排查](docs/integrations.md)与[数据、权限和卸载](docs/privacy.md)。
+模型接入不读取网页对话或账户凭据，需在自己的程序中调用适配器。**持久文档规则和临时托管默认都关闭**。文档规则仅用于 Claude Code 指定项目、指定文档的 `Read` 请求，路径、大小和 SHA-256 等均需匹配。退出界面后已安装的 Hook 仍可运行。详见[接入和故障排查](docs/integrations.md)与[数据、权限和卸载](docs/privacy.md)。
 
 ## 开发与验证
 
@@ -128,14 +170,18 @@ make install
 make test                         # 核心逻辑、命令行、AppKit、OpenCode 和模型适配器
 make build                        # 当前架构的应用，输出到 dist/
 UNIVERSAL=1 make build            # 同时构建 arm64 和 x86_64
-make previews                     # 用示例数据生成文档图片
+make previews                     # 用示例数据生成 Mac 文档图片
+make watch-demo                   # 打开独立的 Apple Watch 模拟器体验
+make watch-test                   # 验证 Watch UI、通知、同网加密回传和隔离 Hook
+make watch-archive                # 构建未签名的设备归档
 make release                      # 测试并输出通用应用、DMG、ZIP、源码和校验值
 ```
 
 - `Sources/IslandCore` 负责增量解析、时间和额度、权限策略、接入配置、文件引用和键位存储。
 - `Sources/JiavisIsland` 实现原生面板、全局快捷键、文件拖放、预览、设置和通知。
 - `Sources/IslandBridge` 处理 Hook JSON 和脚本事件。
+- `Watch` 是独立的 SwiftUI 手表应用，与 Mac 共用消息结构及传输代码。
 
 欢迎提交最小复现和脱敏事件样例。请勿上传原始会话、配置备份、账号信息或含私人路径的截图。提交前运行 `make test`，发布前参考[验收和发布](docs/release.md)。
 
-交互参考 [Vibe Island](https://vibeisland.app/)、浮引启动器与 [Peeko](https://usepeeko.app/)。Jarvis 和小伙伴由原生绘图代码绘制。Agent 图标来自 [Lobe Icons](https://github.com/lobehub/lobe-icons)，见[图标许可](Resources/AgentIcons/LICENSE.txt)。本项目与上述产品及各 Agent 厂商无隶属关系。各产品商标归相应权利人所有。
+交互参考 [Vibe Island](https://vibeisland.app/)、浮引启动器与 [Peeko](https://usepeeko.app/)。Jarvis 01 从同一份可编辑画稿导出，工作台使用原生 Core Animation 驱动分层动画。Agent 图标来自 [Lobe Icons](https://github.com/lobehub/lobe-icons)，见[图标许可](Resources/AgentIcons/LICENSE.txt)。本项目与上述产品及各 Agent 厂商无隶属关系。各产品商标归相应权利人所有。
