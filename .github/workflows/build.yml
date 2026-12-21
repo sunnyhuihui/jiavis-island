@@ -12,8 +12,13 @@ jobs:
         run: make test
       - name: Build both architectures
         run: UNIVERSAL=1 bash scripts/build.sh
+      - name: Build the watchOS device archive without signing
+        run: make watch-archive
       - name: Verify application
         run: |
           codesign --verify --deep --strict dist/jiavis-island.app
-          lipo dist/jiavis-island.app/Contents/MacOS/jiavis-island -verify_arch arm64 x86_64
+          for binary in Contents/MacOS/jiavis-island Contents/Helpers/jiavis; do
+            lipo "dist/jiavis-island.app/$binary" -verify_arch arm64
+            lipo "dist/jiavis-island.app/$binary" -verify_arch x86_64
+          done
           dist/jiavis-island.app/Contents/Helpers/jiavis --help
