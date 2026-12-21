@@ -132,24 +132,47 @@ struct UpdatePanel: View {
     @ObservedObject var updates: SoftwareUpdate
     let book: Artwork
 
+    private var versionLine: String {
+        var parts = ["当前版本 " + updates.version]
+        if let release = updates.release {
+            parts.append(release.preview ? "预览版" : "正式版")
+            if let size = release.size {
+                parts.append(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+            }
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private var header: some View {
+        HStack(spacing: 14) {
+            JarvisLogo(book: book, size: 50, active: false)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(updates.release.map { "发现新版本 " + $0.version } ?? "jiavis-island").font(.title2.bold())
+                Text(versionLine).foregroundStyle(Color.muted)
+            }
+            Spacer()
+            Link("发布页 ↗", destination: updates.release?.page ?? IslandRelease.releases)
+        }
+    }
+
+    private var status: some View {
+        HStack(spacing: 8) {
+            switch updates.phase {
+            case .checking, .downloading, .opening:
+                ProgressView().controlSize(.small)
+            case .failed:
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            default:
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.jade)
+            }
+            Text(updates.status).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 14) {
-                JarvisLogo(book: book, size: 50, active: false)
-                VStack(alignment: .leading, spacing: 4) {
-                    if let release = updates.release {
-                        Text("发现新版本 " + release.version).font(.title2.bold())
-                        Text("当前 " + updates.version + (release.preview ? " · 预览版" : " · 正式版")
-                             + (release.size.map { " · " + ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? ""))
-                            .foregroundStyle(Color.muted)
-                    } else {
-                        Text("jiavis-island").font(.title2.bold())
-                        Text("当前版本 " + updates.version).foregroundStyle(Color.muted)
-                    }
-                }
-                Spacer()
-                Link("发布页 ↗", destination: updates.release?.page ?? IslandRelease.releases)
-            }
+            header
             if let release = updates.release {
                 ScrollView {
                     Text(verbatim: release.notes.isEmpty ? "此版本未提供更新说明。" : release.notes)
@@ -161,18 +184,7 @@ struct UpdatePanel: View {
                 Text("打开镜像后，请先从菜单栏退出旧版，再将应用拖回原安装位置替换。")
                     .font(.system(size: 12)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 8) {
-                switch updates.phase {
-                case .checking, .downloading, .opening:
-                    ProgressView().controlSize(.small)
-                case .failed:
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                default:
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.jade)
-                }
-                Text(updates.status).fixedSize(horizontal: false, vertical: true)
-                Spacer()
-            }
+            status
             HStack {
                 Spacer()
                 Button(updates.release == nil ? "关闭" : "稍后") { updates.close() }
