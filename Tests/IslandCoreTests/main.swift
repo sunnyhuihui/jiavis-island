@@ -379,7 +379,10 @@ try fixture("Recent references, expiry and privacy") { root in
     check(!damaged.historyError, "explicit clear repairs corrupt archive")
 }
 try fixture("Key bindings and shelf") { root in
-    let library = Library(root: root)
+    var resolutions = 0
+    func defaults() -> [UInt16: LinkTarget] { resolutions += 1; return [:] }
+    let library = Library(root: root, defaults: defaults())
+    check(library.shelf.isEmpty && resolutions == 0, "using the shelf does not resolve launcher defaults")
     let file = root.appendingPathComponent("work notes.txt")
     try Data("safe".utf8).write(to: file)
     let doc = try LinkTarget(file: file)
@@ -392,8 +395,10 @@ try fixture("Key bindings and shelf") { root in
     try library.bind(0, target: site)
     try library.bind(38, target: doc)
     try library.bind(0, target: doc, swapFrom: 38)
-    let reload = Library(root: root)
+    check(resolutions == 1, "resolve default applications only once")
+    let reload = Library(root: root, defaults: defaults())
     check(reload.bindings[0] == doc && reload.bindings[38] == site, "atomic swap")
+    check(resolutions == 1, "saved bindings skip default application discovery")
     try reload.bind(38, target: nil)
     check(Library(root: root).bindings[38] == nil, "unbind")
     try library.add([doc, doc, site])
