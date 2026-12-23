@@ -335,6 +335,7 @@ enum SelfCheck {
         try launcherSettings(temp.appendingPathComponent("launcher"), suite: suite + ".launcher")
         try MainActor.assumeIsolated { try updateChecks(temp, suite: suite + ".updates") }
         try checkModel(temp,settings)
+        try FinderBar.exercise(in:temp)
         try checkReplies(temp)
         try watch()
         let file = temp.appendingPathComponent("备忘录.txt")

@@ -3,6 +3,12 @@ import IslandCore
 
 let app = NSApplication.shared
 #if DEBUG
+if FinderFeature.isLab {
+    let lab = FinderLab()
+    app.delegate = lab
+    withExtendedLifetime(lab) { app.run() }
+    exit(0)
+}
 if CommandLine.arguments.contains("--self-check") {
     try SelfCheck.run()
     exit(0)

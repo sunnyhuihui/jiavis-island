@@ -6,11 +6,12 @@ import UserNotifications
 import IslandCore
 
 private enum Page: String, CaseIterable {
-    case general = "工作台", appearance = "外观与图标", launch = "快速启动", agents = "接入 Agent", rules = "自动确认", watch = "Apple Watch", about = "关于与更新"
+    case general = "工作台", appearance = "外观与图标", launch = "快速启动", finder = "访达增强", agents = "接入 Agent", rules = "自动确认", watch = "Apple Watch", about = "关于与更新"
     var icon: String {
         switch self {
         case .general: return "menubar.rectangle"
         case .launch: return "keyboard"
+        case .finder: return "folder.badge.gearshape"
         case .appearance: return "paintpalette"
         case .agents: return "terminal"
         case .rules: return "checkmark.shield"
@@ -28,6 +29,7 @@ final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
     @Published var openCodeVersion: OpenCodeInstaller.Version?
     var sourcesChanged: (AgentSources) -> Void = { _ in }
     let bridge: Bridge
+    let finder: FinderFeature?
     let model: IslandModel
     let hotkeys: HotKeys
     private var window: NSWindow?
@@ -47,6 +49,7 @@ final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
 
     init(model: IslandModel, hotkeys: HotKeys, home: URL) {
         self.home = home
+        finder = FinderFeature.packaged ? FinderFeature(root:model.library.root) : nil
         self.sources = .load(root:model.library.root)
         self.model = model
         self.hotkeys = hotkeys
@@ -57,17 +60,28 @@ final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
         bridge = Bridge(root: model.library.root)
         policy = (try? LocalData.read(ApprovalPolicy.self, at: bridge.policy)) ?? ApprovalPolicy()
         super.init()
+        finder?.openSettings = { [weak self] in self?.show(finderPage:true) }
     }
 
-    func show(agents: Bool = false) {
+    #if DEBUG
+    func selectFinderPreview() { page = .finder }
+    #endif
+
+    func show(agents: Bool = false, finderPage: Bool = false) {
+        if finderPage, finder != nil { page = .finder }
         if agents { page = .agents }
-        installed = Set(HookInstaller.Client.allCases.filter { installer.installed($0) })
-        openCodeVersion = openCode.installed
+        if !FinderFeature.isLab {
+            installed = Set(HookInstaller.Client.allCases.filter { installer.installed($0) })
+            openCodeVersion = openCode.installed
+        } else if window != nil {
+            finder?.refresh(inspectingSettings:true)
+        }
         if window == nil {
-            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 750, height: 556),
+            let size = FinderFeature.isLab ? FinderPage.labSize : NSSize(width:750,height:556)
+            let win = NSWindow(contentRect: NSRect(origin:.zero,size:size),
                                styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
                                backing: .buffered, defer: false)
-            win.title = "jiavis-island 设置"
+            win.title = FinderFeature.isLab ? "访达增强 · Jarvis Island 试用版" : "jiavis-island 设置"
             win.titleVisibility = .hidden
             win.titlebarAppearsTransparent = true
             win.isReleasedWhenClosed = false
@@ -78,6 +92,7 @@ final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
             window = win
         }
         activate()
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
     }
 
@@ -187,13 +202,20 @@ struct PreferencesView: View {
     @ObservedObject var model: IslandModel
     @ObservedObject var keys: HotKeys
     var body: some View {
+        if FinderFeature.isLab, let finder = prefs.finder {
+            FinderPage(feature:finder)
+        } else {
+            settings
+        }
+    }
+    private var settings: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Mascot(book:model.artwork,size:30,active:model.animate && model.working > 0)
                     Text("jiavis-island").font(.system(size: 16, weight: .semibold, design: .rounded))
                 }.padding(.leading, 9).padding(.bottom, 23)
-                ForEach(Page.allCases, id: \.self) { item in
+                ForEach(Page.allCases.filter { $0 != .finder || prefs.finder != nil }, id: \.self) { item in
                     Button {
                         prefs.page = item
                         prefs.feedback = ""
@@ -220,6 +242,7 @@ struct PreferencesView: View {
                         switch prefs.page {
                         case .general: general
                         case .launch: launch
+                        case .finder: if let feature = prefs.finder { FinderPage(feature:feature) }
                         case .appearance: AppearancePage(model:model,book:model.artwork)
                         case .agents: agents
                         case .rules: rules
