@@ -24,20 +24,25 @@ final class FinderFeature: ObservableObject {
     private let channel: FinderChannel?
     private var active: NSObjectProtocol?
     private var statusVersion = 0
+    private var menuID: UUID?
     private let roots: [URL]
-    private let capturing = FinderFeature.isLab && CommandLine.arguments.contains("--capture")
+    private let capturing: Bool
     static var isLab: Bool { Bundle.main.object(forInfoDictionaryKey:"JarvisFinderLab") as? Bool == true }
-    static var packaged: Bool { Bundle.main.object(forInfoDictionaryKey:"JarvisFinderGroup") != nil }
+    static let hasExtension = Bundle.main.object(forInfoDictionaryKey:"JarvisFinderGroup") != nil
+        && Bundle.main.builtInPlugInsURL.map { FileManager.default.fileExists(atPath:$0.appendingPathComponent("JarvisFinder.appex").path) } == true
 
     init(root: URL) {
         file = root.appendingPathComponent("Finder.json")
+        capturing = Self.isLab ? CommandLine.arguments.contains("--capture") : root != LocalData.root
         // Even on a fully authorised Mac, UI tests must not change Finder's
         // registered folders or take ownership of the user's live menu port.
-        channel = capturing ? FinderChannel(root:root,prefix:"app.jiavis.fixture." + UUID().uuidString) : FinderChannel.shared()
+        channel = capturing ? FinderChannel(root:root,prefix:"app.jiavis.fixture." + UUID().uuidString)
+                            : (Self.hasExtension ? FinderChannel.shared() : nil)
         roots = [FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL]
         address.notice = { [weak self] text in if self?.addressNote != text { self?.addressNote = text } }
         do {
-            let initial = try FinderOptions.load(file)
+            let preview = root.deletingLastPathComponent().appendingPathComponent("Jarvis Finder Lab/Finder.json")
+            let initial = try FinderOptions.load(file,preview:!Self.isLab && !capturing ? preview : nil)
             if !FileManager.default.fileExists(atPath:file.path) { try LocalData.save(initial,at:file) }
             options = initial
         } catch {
@@ -71,6 +76,8 @@ final class FinderFeature: ObservableObject {
 
     func stop() {
         statusVersion &+= 1
+        menuID = nil
+        address.newFiles = nil
         address.apply(false)
         addressNote = ""
         if let active { NotificationCenter.default.removeObserver(active) }
@@ -82,15 +89,35 @@ final class FinderFeature: ObservableObject {
     private func apply() {
         if !options.enabled { stop() }
         let menu = FinderMenu(options,roots:roots)
+        menuID = menu.epoch
+        address.newFiles = nil
+        if options.showsAddress && options.offersFiles && !Self.isLab {
+            address.newFiles = { [weak self] folder in
+                guard FinderCreate.allows(folder,under:menu.roots) else { return nil }
+                let items = NSMenu(title:"新建文件")
+                for entry in menu.entries {
+                    items.addItem(ActionItem(entry.title + "  ·  ." + entry.suffix) { [weak self] in
+                        guard self?.menuID == menu.epoch else { return }
+                        self?.address.confirm(folder) { [weak self] in
+                            self?.create(entry.id,in:folder)
+                        }
+                    })
+                }
+                return items
+            }
+        }
         if let channel {
             do {
-                try channel.publish(menu) { [weak self] click in self?.create(click) }
-                ready = true
+                try channel.publish(menu) { [weak self] click in
+                    guard let self, self.ready else { return }
+                    self.create(click.id,in:click.folder)
+                }
+                ready = options.offersFiles
             } catch {
                 ready = false
                 note = "扩展通信不可用，请检查主程序与扩展的签名和共享容器。"
             }
-        } else { note = "未配置扩展共享容器。地址栏可单独使用。" }
+        } else if Self.hasExtension { note = "扩展共享容器不可用。可以从地址栏新建文件。" }
         guard options.enabled else { return }
         if active == nil {
             active = NotificationCenter.default.addObserver(forName:NSApplication.didBecomeActiveNotification,
@@ -101,7 +128,7 @@ final class FinderFeature: ObservableObject {
 
     func refresh(inspectingSettings: Bool = false) {
         accessibility = AXIsProcessTrusted()
-        menuEnabled = Self.packaged && FIFinderSyncController.isExtensionEnabled
+        menuEnabled = Self.hasExtension && FIFinderSyncController.isExtensionEnabled
         // Inspecting the settings page is also useful when the feature is off.
         // A read-only permission query never starts window observation.
         if options.enabled { address.apply(!capturing && options.showsAddress && accessibility) }
@@ -136,13 +163,11 @@ final class FinderFeature: ObservableObject {
         }
     }
 
-    private func create(_ request: FinderRequest) {
-        // A Finder background menu can be used while another application
-        // remains active. Its validated container, not focus, owns the action.
-        guard options.offersFiles, ready,
+    private func create(_ id: String, in folder: URL) {
+        guard options.offersFiles,
               let resources = Bundle.main.resourceURL?.appendingPathComponent("FinderTemplates") else { return }
         do {
-            let made = try FinderCreate.create(request.id,in:request.folder,roots:roots,options:options,resources:resources)
+            let made = try FinderCreate.create(id,in:folder,roots:roots,options:options,resources:resources)
             NSWorkspace.shared.activateFileViewerSelecting([made])
             note = "已新建「" + made.lastPathComponent + "」，可在访达中按回车重命名。"
         } catch {

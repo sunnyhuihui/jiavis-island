@@ -100,7 +100,7 @@ final class SoftwareUpdate: ObservableObject {
         switch phase {
         case .idle: return "当前版本 " + version
         case .checking: return "正在检查 GitHub Releases…"
-        case .current: return "已是最新版本 · " + version
+        case .current: return "GitHub 暂无更高版本 · 当前 " + version
         case .downloading: return "正在下载安装包并校验…"
         case .ready: return "安装包已就绪 · SHA-256 校验通过"
         case .opening: return "正在重新校验安装包…"
@@ -118,7 +118,7 @@ struct UpdateSettings: View {
                 Spacer()
                 Toggle("启动时自动检查更新", isOn: $updates.automatic).labelsHidden()
             }
-            Text("每次启动时向 GitHub 检查一次。发现新版会显示说明并下载 Mac 安装包，由你决定何时安装。")
+            Text("只检查 GitHub Releases 中已发布的版本。发现新版会显示说明并下载 Mac 安装包，由你决定何时安装。")
                 .font(.system(size: 12)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("检查更新…") { updates.check() }

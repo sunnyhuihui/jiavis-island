@@ -147,7 +147,7 @@ final class FinderExample: NSObject, NSWindowDelegate {
         host.orderBack(nil)
         defer { hide(); host.orderOut(nil) }
         var moves = 0, hidden = 0, maxError: CGFloat = 0
-        var samples = [Double](), stale = 0
+        var samples = [Double](), intervals = [Double](), stale = 0
         guard let top = NSScreen.screens.first?.frame.maxY else { throw DisplayFailure.misplaced }
         let visible = NSScreen.screens.map(\.visibleFrame)
         for screen in NSScreen.screens {
@@ -188,7 +188,20 @@ final class FinderExample: NSObject, NSWindowDelegate {
             try await Task.sleep(nanoseconds:42_000_000)
             guard let first = target.read(top:top), first == probe.frame else { throw DisplayFailure.misplaced }
             drag.observe(first)
+            // Drive the real AppKit clock. Simulating one perfectly timed
+            // event per position misses stalls between window updates.
+            let (ticks,signal) = AsyncStream<Double>.makeStream(bufferingPolicy:.bufferingNewest(1))
+            var delivered = 0
+            var frames: FinderFrameClock? = FinderFrameClock(on:screen) {
+                delivered += 1
+                signal.yield(ProcessInfo.processInfo.systemUptime)
+            }
+            var iterator = ticks.makeAsyncIterator()
+            var last: Double?
             for i in 0..<48 {
+                guard let tick = await iterator.next() else { throw DisplayFailure.misplaced }
+                if let last { intervals.append((tick-last)*1000) }
+                last = tick
                 let dx = round(min((bounds.width-w)/2-10,164) * sin(Double(i)*0.23))
                 let dy = round(min((bounds.height-360)/2,94) * sin(Double(i)*0.31))
                 probe.setFrameOrigin(NSPoint(x:origin.minX+dx,y:origin.minY+dy))
@@ -198,19 +211,20 @@ final class FinderExample: NSObject, NSWindowDelegate {
                 else { throw DisplayFailure.misplaced }
                 panel.place(frame)
                 let elapsed = ProcessInfo.processInfo.systemUptime - began
-                let observed: CGRect? = await withCheckedContinuation { continuation in
-                    _ = target.sample(top:top) { continuation.resume(returning:$0) }
-                }
-                guard let observed else { throw DisplayFailure.misplaced }
+                guard let observed = target.read(top:top) else { throw DisplayFailure.misplaced }
                 if observed.origin != probe.frame.origin { stale += 1 }
                 drag.observe(observed)
                 let gap = max(abs(probe.frame.maxY-panel.frame.minY),abs(probe.frame.midX-panel.frame.midX))
                 guard gap <= 1, !panel.isKeyWindow else { throw DisplayFailure.misplaced }
                 samples.append(elapsed*1000)
                 maxError = max(maxError,gap)
-                try await Task.sleep(nanoseconds:16_666_667)
             }
-            guard target.read(top:top) == probe.frame else { throw DisplayFailure.misplaced }
+            guard frames?.screen == screen else { throw DisplayFailure.misplaced }
+            let stopped = delivered
+            frames = nil
+            signal.finish()
+            try await Task.sleep(nanoseconds:42_000_000)
+            guard delivered == stopped, target.read(top:top) == probe.frame else { throw DisplayFailure.misplaced }
             host.setFrameTopLeftPoint(NSPoint(x:host.frame.minX,y:bounds.maxY))
             layoutBar()
             guard !panel.isVisible else { throw DisplayFailure.coversToolbar }
@@ -218,8 +232,10 @@ final class FinderExample: NSObject, NSWindowDelegate {
         }
         guard !samples.isEmpty else { throw DisplayFailure.misplaced }
         samples.sort()
+        intervals.sort()
         let result: [String:Any] = ["screens":hidden,"positions":moves,"maxError":maxError,
             "dragSamples":samples.count,"delayedReads":stale,"positionP95ms":samples[samples.count*95/100],
+            "frameP95ms":intervals[intervals.count*95/100],"maxFrameMs":intervals.last ?? 0,
             "unchangedFrontApp":prior == NSWorkspace.shared.frontmostApplication?.processIdentifier]
         try JSONSerialization.data(withJSONObject:result).write(to:file,options:.atomic)
     }

@@ -48,7 +48,7 @@ struct FinderPage: View {
             Image(nsImage:FinderBar.folderIcon).resizable().frame(width:42,height:42)
                 .accessibilityHidden(true)
             VStack(alignment:.leading,spacing:3) {
-                Text("访达增强").font(.system(size:FinderFeature.isLab ? 20 : 14,weight:.semibold))
+                Text(FinderFeature.isLab ? "访达增强" : "启用访达+").font(.system(size:FinderFeature.isLab ? 20 : 14,weight:.semibold))
                 Text(feature.options.enabled ? "已开启 · 已选 \([feature.options.address,feature.options.newFile].filter { $0 }.count) 项" : "已关闭，保留分项选择")
                     .font(.callout).foregroundStyle(.secondary)
             }
@@ -82,8 +82,14 @@ struct FinderPage: View {
                 option("顶部地址栏","rectangle.topthird.inset.filled","点上级目录跳转，右键复制路径，点当前目录或空白处编辑。",
                        \.address,"finderAddress")
                 Divider()
-                option("右键新建文件","doc.badge.plus","在个人主目录内的本地文件夹空白处右键新建。",
+                option(FinderFeature.hasExtension ? "右键新建文件" : "地址栏新建文件","doc.badge.plus",
+                       FinderFeature.isLab ? "在个人主目录内的本地文件夹空白处右键新建。" :
+                       (FinderFeature.hasExtension ? "点地址栏新建图标，启用扩展后也可右键文件夹空白处。" : "点地址栏新建图标，或右键地址栏空白处。"),
                        \.newFile,"finderNew")
+                if !FinderFeature.isLab && opts.showsAddress && !feature.accessibility {
+                    Label("请先允许下方的辅助功能，再切换到访达窗口。",systemImage:"info.circle")
+                        .foregroundStyle(Color.muted).font(.callout)
+                }
             }
             section {
                 HStack {
@@ -103,8 +109,13 @@ struct FinderPage: View {
                            ok:feature.accessibility,available:opts.showsAddress,action:feature.requestAccessibility)
                 permission("自动化","在原窗口跳转",automationTitle,ok:feature.automation == noErr,
                            available:opts.showsAddress,action:feature.requestAutomation)
-                permission("访达扩展","空白处显示菜单",feature.menuEnabled ? "已启用" : "管理扩展",
-                           ok:feature.menuEnabled,available:opts.enabled && opts.newFile,action:feature.manageMenu)
+                if FinderFeature.hasExtension {
+                    permission("访达扩展","空白处显示菜单",feature.menuEnabled ? "已启用" : "管理扩展",
+                               ok:feature.menuEnabled,available:opts.enabled && opts.newFile,action:feature.manageMenu)
+                } else {
+                    Text("此预览包不含访达扩展。请开启顶部地址栏，在个人主目录内的新建菜单选择模板。")
+                        .font(.callout).foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
+                }
             }
             if !feature.addressNote.isEmpty {
                 Text(feature.addressNote).font(.callout).foregroundStyle(Color.amber).fixedSize(horizontal:false,vertical:true)
