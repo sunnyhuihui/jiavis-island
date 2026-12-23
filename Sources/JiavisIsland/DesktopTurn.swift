@@ -138,7 +138,7 @@ enum DesktopTurn {
     }
 }
 
-private extension AXUIElement {
+extension AXUIElement {
     func value(_ key: String) -> CFTypeRef? {
         var raw: CFTypeRef?
         guard AXUIElementCopyAttributeValue(self,key as CFString,&raw) == .success else { return nil }

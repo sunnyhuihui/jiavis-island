@@ -173,6 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationWillTerminate(_ notification: Notification) {
         preferences?.updates.cancel()
+        preferences?.finder?.stop()
         model.watch.disconnect()
         replies?.stop()
         activity?.stop()

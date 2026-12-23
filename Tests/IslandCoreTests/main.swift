@@ -975,4 +975,5 @@ try fixture("GitHub release selection and package integrity") { root in
     }
 }
 
+try finderChecks()
 print("✓ Single modifier taps, chords and cancellation\nPASS · \(count) checks")

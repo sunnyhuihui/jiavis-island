@@ -12,7 +12,15 @@ Mac 包使用临时签名，尚未通过 Apple 公证，首次打开可能被拦
 
 <p align="center"><img src="docs/images/notch.png" alt="工作中的 Jarvis 和小伙伴，橙色数字表示有一条请求等待处理" width="540"></p>
 
-[安装](#安装) · [Apple Watch](docs/watch.md) · [查看会话](#查看会话) · [审批与回复](#审批与回复) · [暂存与历史](#暂存与历史) · [更换头像](#更换头像) · [快速启动](#快速启动) · [接入指南](docs/integrations.md) · [隐私和卸载](docs/privacy.md)
+[安装](#安装) · [访达增强](docs/finder-prototype.md) · [Apple Watch](docs/watch.md) · [查看会话](#查看会话) · [审批与回复](#审批与回复) · [暂存与历史](#暂存与历史) · [更换头像](#更换头像) · [快速启动](#快速启动) · [接入指南](docs/integrations.md) · [隐私和卸载](docs/privacy.md)
+
+## 访达增强（源码试用）
+
+在访达窗口上沿逐级跳转、复制或输入路径。在本地文件夹空白处右键新建文本、Markdown、Office 文档或代码文件，也可以添加自己的模板。点路径栏的齿轮或菜单栏「访达增强」，可以随时关掉任一功能。
+
+<p align="center"><img src="docs/images/finder/finder-example.png" alt="试用窗口中的访达路径栏和文件模板" width="610"></p>
+
+[构建、开关和授权说明](docs/finder-prototype.md) · 需要 Xcode 和可用的开发签名。试用版独立运行，当前 0.7.1 下载包里没有此功能。
 
 ## Apple Watch
 
