@@ -1,6 +1,6 @@
 # jiavis-island
 
-**0.7.1 预览版** · [下载 Mac 通用 DMG](https://github.com/sunnyhuihui/jiavis-island/releases/download/v0.7.1/jiavis-island-0.7.1-universal.dmg) · [版本说明与校验值](https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.7.1) · [Watch 模拟器演示](https://github.com/sunnyhuihui/jiavis-island/releases/download/v0.7.0/Jarvis-Watch-0.7.0.mp4)
+**0.7.2 预览版** · [下载 Mac 通用 DMG](https://github.com/sunnyhuihui/jiavis-island/releases/download/v0.7.2/jiavis-island-0.7.2-universal.dmg) · [版本说明与校验值](https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.7.2) · [Watch 模拟器演示](https://github.com/sunnyhuihui/jiavis-island/releases/download/v0.7.0/Jarvis-Watch-0.7.0.mp4)
 
 Mac 包使用临时签名，尚未通过 Apple 公证，首次打开可能被拦截。[安装前请读](#安装) · Apple Watch 开发版需单独用 Xcode 安装。
 
@@ -12,15 +12,19 @@ Mac 包使用临时签名，尚未通过 Apple 公证，首次打开可能被拦
 
 <p align="center"><img src="docs/images/notch.png" alt="工作中的 Jarvis 和小伙伴，橙色数字表示有一条请求等待处理" width="540"></p>
 
-[安装](#安装) · [访达增强](docs/finder-prototype.md) · [Apple Watch](docs/watch.md) · [查看会话](#查看会话) · [审批与回复](#审批与回复) · [暂存与历史](#暂存与历史) · [更换头像](#更换头像) · [快速启动](#快速启动) · [接入指南](docs/integrations.md) · [隐私和卸载](docs/privacy.md)
+[安装](#安装) · [访达+](docs/finder-prototype.md) · [Apple Watch](docs/watch.md) · [查看会话](#查看会话) · [审批与回复](#审批与回复) · [暂存与历史](#暂存与历史) · [更换头像](#更换头像) · [快速启动](#快速启动) · [接入指南](docs/integrations.md) · [隐私和卸载](docs/privacy.md)
 
-## 访达增强（源码试用）
+## 访达+
 
-在访达窗口上沿逐级跳转、复制或输入路径。在本地文件夹空白处右键新建文本、Markdown、Office 文档或代码文件，也可以添加自己的模板。点路径栏的齿轮或菜单栏「访达增强」，可以随时关掉任一功能。
+打开 **设置 → 访达+**，或从菜单栏选择 **访达+ 设置…**。同一个 Mac 应用就能显示路径栏。初次使用请在此页按需允许「辅助功能」和「自动化 → 访达」。回到访达，把普通文件夹窗口从屏幕顶端稍微向下移。
 
-<p align="center"><img src="docs/images/finder/finder-example.png" alt="试用窗口中的访达路径栏和文件模板" width="610"></p>
+<p align="center"><img src="docs/images/finder/finder-plus.png" alt="设置侧栏中的访达+、顶部地址栏、地址栏新建文件和系统权限" width="640"></p>
 
-[构建、开关和授权说明](docs/finder-prototype.md) · 需要 Xcode 和可用的开发签名。试用版独立运行，当前 0.7.1 下载包里没有此功能。
+- **跳转与复制**　点上级目录跳转，右键复制该级路径。点当前目录或空白处输入路径，回车确认，Esc 取消。
+- **新建文件**　点地址栏的文件加号，或右键地址栏空白处。支持文本、Markdown、Office 文档、代码和自定义模板。同名文件自动加序号。
+- **文件夹空白处右键**　需要嵌入 Finder Sync 扩展的签名构建，并在系统里启用扩展。公开 DMG 和应用 ZIP 使用临时签名，提供地址栏新建入口。
+
+[开关、授权、支持目录和签名构建说明](docs/finder-prototype.md)
 
 ## Apple Watch
 
@@ -42,13 +46,13 @@ Mac 包使用临时签名，尚未通过 Apple 公证，首次打开可能被拦
 
 适用于 macOS 13 及以上的 Apple Silicon 或 Intel Mac。只使用 Mac 版，下载一个 DMG 就够了，无需 Xcode 或 Apple 开发者账号。
 
-1. 从 [v0.7.1 下载页](https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.7.1) 获取 `jiavis-island-0.7.1-universal.dmg`。下方的 Source code 是源码。
+1. 从 [v0.7.2 下载页](https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.7.2) 获取 `jiavis-island-0.7.2-universal.dmg`。下方的 Source code 是源码。
 2. 如已安装，先从菜单栏退出旧版。打开 DMG，将 `jiavis-island.app` 拖到「应用程序」。原来装在 `~/Applications` 的用户请在原位置替换，避免启动两份。
 3. 推出磁盘镜像，从安装目录打开应用。移到屏幕顶部展开工作台，或从菜单栏进入设置。新安装默认关闭全局启动器，可在「设置 → 快速启动」中开启。
 
 **首次打开**　此预览版使用 ad hoc 临时签名，未使用 Developer ID 签名，未公证。仅在确认来源可信、设备策略允许且系统提供该选项时，按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 在「系统设置 → 隐私与安全性」中为此应用选择「仍要打开」。受管理设备请遵循单位要求。遇到损坏或恶意软件警告请停止安装。
 
-如需核对下载完整性，在下载目录运行 `shasum -a 256 jiavis-island-0.7.1-universal.dmg`，与同一版本下载页的 `SHA256SUMS` 比对。校验值不能代替开发者签名或公证。
+如需核对下载完整性，在下载目录运行 `shasum -a 256 jiavis-island-0.7.2-universal.dmg`，与同一版本下载页的 `SHA256SUMS` 比对。校验值不能代替开发者签名或公证。
 
 ### 检查更新
 
@@ -65,7 +69,7 @@ Mac 包使用临时签名，尚未通过 Apple 公证，首次打开可能被拦
 准备好 Xcode 或 Apple Command Line Tools，使用 Swift 5.9 及以上版本和 macOS 14 或更新的 SDK。在终端执行以下命令。
 
 ```sh
-git clone --branch v0.7.1 https://github.com/sunnyhuihui/jiavis-island.git
+git clone --branch v0.7.2 https://github.com/sunnyhuihui/jiavis-island.git
 cd jiavis-island
 make install
 ```
