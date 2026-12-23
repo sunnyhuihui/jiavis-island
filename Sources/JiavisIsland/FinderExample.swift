@@ -149,6 +149,7 @@ final class FinderExample: NSObject, NSWindowDelegate {
         var moves = 0, hidden = 0, maxError: CGFloat = 0
         var samples = [Double](), stale = 0
         guard let top = NSScreen.screens.first?.frame.maxY else { throw DisplayFailure.misplaced }
+        let visible = NSScreen.screens.map(\.visibleFrame)
         for screen in NSScreen.screens {
             let bounds = screen.visibleFrame
             guard bounds.width >= 480, bounds.height >= 410 else { continue }
@@ -193,7 +194,7 @@ final class FinderExample: NSObject, NSWindowDelegate {
                 probe.setFrameOrigin(NSPoint(x:origin.minX+dx,y:origin.minY+dy))
                 let pointer = NSPoint(x:start.x+dx,y:start.y+dy)
                 let began = ProcessInfo.processInfo.systemUptime
-                guard let estimate = drag.position(at:pointer), let frame = FinderSurface.attached(to:estimate)
+                guard let frame = FinderGeometry.moving(window:probe.frame,drag:drag,pointer:pointer,visible:visible)
                 else { throw DisplayFailure.misplaced }
                 panel.place(frame)
                 let elapsed = ProcessInfo.processInfo.systemUptime - began

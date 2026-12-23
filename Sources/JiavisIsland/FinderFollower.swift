@@ -56,11 +56,6 @@ struct FinderSurface {
         }
     }
 
-    static func attached(to rect: CGRect) -> CGRect? {
-        guard let screen = NSScreen.screens.max(by:{ rect.areaIn($0.frame) < rect.areaIn($1.frame) }) else { return nil }
-        return FinderGeometry.frame(window:rect,visible:screen.visibleFrame,toolbar:nil,controls:[])
-    }
-
     func read(top: CGFloat) -> CGRect? {
         guard let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow,id) as? [[String:Any]],
               let row = rows.first, row[kCGWindowNumber as String] as? CGWindowID == id else { return nil }
@@ -92,6 +87,7 @@ final class FinderFollower {
     private var windowFrame: CGRect?
     private var motion: Task<Void,Never>?
     private var drag: FinderDrag?
+    private var motionScreens = [CGRect]()
     private var tracking = false
     private var anotherMove = false
     private var window: AXUIElement?
@@ -133,7 +129,10 @@ final class FinderFollower {
             })
         }
         monitors = NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,
-                                                          object:nil,queue:.main) { [weak self] _ in self?.schedule() }
+                                                          object:nil,queue:.main) { [weak self] _ in
+            self?.endMotion()
+            self?.schedule()
+        }
         focus()
     }
 
@@ -188,6 +187,7 @@ final class FinderFollower {
                 if !self.trackMotion() { self.schedule(immediate:true) }
             } else {
                 let moved = self.tracking
+                if moved && self.drag?.followsPointer == true { self.placeWhileMoving() }
                 self.endMotion()
                 self.schedule(immediate:moved)
             }
@@ -258,14 +258,12 @@ final class FinderFollower {
     private func trackMotion() -> Bool {
         guard enabled, let surface, pid == surface.pid, !bar.editing, !navigating,
               tracking || panel.isVisible else { return false }
-        if let predicted = drag?.position(at:NSEvent.mouseLocation),
-           let frame = FinderSurface.attached(to:predicted) {
-            placeWhileMoving(frame)
-        }
+        if drag?.followsPointer == true { placeWhileMoving() }
         if motion != nil { anotherMove = true; return true }
         guard let top = NSScreen.screens.first?.frame.maxY else { return false }
         if !tracking {
             tracking = true
+            motionScreens = NSScreen.screens.map(\.visibleFrame)
             pending?.cancel()
             pending = nil
             reading?.cancel()
@@ -281,13 +279,7 @@ final class FinderFollower {
             self.drag?.observe(rect)
             if self.windowFrame != rect {
                 self.windowFrame = rect
-                let estimate = self.drag?.position(at:NSEvent.mouseLocation)
-                if let frame = estimate.flatMap(FinderSurface.attached) ?? FinderSurface.attached(to:rect) {
-                    self.placeWhileMoving(frame)
-                } else if self.panel.isVisible {
-                    // An inside gap needs a complete toolbar check after the drag.
-                    self.panel.orderOut(nil)
-                }
+                self.placeWhileMoving()
             }
             if self.anotherMove {
                 self.anotherMove = false
@@ -297,7 +289,13 @@ final class FinderFollower {
         return true
     }
 
-    private func placeWhileMoving(_ frame: CGRect) {
+    private func placeWhileMoving() {
+        guard let windowFrame, let frame = FinderGeometry.moving(window:windowFrame,drag:drag,
+                pointer:NSEvent.mouseLocation,visible:motionScreens) else {
+            // A stale screen or an inside gap is unsafe until remeasured.
+            if panel.isVisible { panel.orderOut(nil) }
+            return
+        }
         bar.inToolbar = false
         panel.place(frame)
         if !panel.isVisible { panel.orderFrontRegardless() }
@@ -305,6 +303,7 @@ final class FinderFollower {
 
     private func endMotion() {
         drag = nil
+        motionScreens.removeAll()
         tracking = false
         anotherMove = false
         motion?.cancel()
@@ -352,7 +351,8 @@ final class FinderFollower {
                   !win.intersection(display.bounds).isEmpty, !Task.isCancelled else { return nil }
             var toolbar: CGRect?
             var occupied = [CGRect]()
-            let inToolbar = win.maxY + FinderGeometry.height > display.visible.maxY
+            let outside = FinderGeometry.above(window:win,visible:screens.map { $0.visible })
+            let inToolbar = outside == nil && win.maxY + FinderGeometry.height > display.visible.maxY
             if inToolbar,
                let tools = current.element("AXToolbar") ?? current.nodes(kAXChildrenAttribute)
                 .first(where:{ $0.string(kAXRoleAttribute) == kAXToolbarRole }) {
@@ -363,7 +363,7 @@ final class FinderFollower {
                 }
                 if occupied.count == items.count { toolbar = tools.geometry(top:top)?.frame }
             }
-            let frame = FinderGeometry.frame(window:win,visible:display.visible,toolbar:toolbar,controls:occupied)
+            let frame = outside ?? FinderGeometry.frame(window:win,visible:display.visible,toolbar:toolbar,controls:occupied)
             var folder: URL?
             if let doc = snapshot.document, let url = URL(string:doc), url.isFileURL,
                (url.host ?? "").isEmpty, url.path.hasPrefix("/") {
