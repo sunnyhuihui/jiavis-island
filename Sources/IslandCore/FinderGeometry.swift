@@ -23,8 +23,10 @@ public struct FinderDrag {
         last = frame
     }
 
+    public var followsPointer: Bool { confirmed && !resized }
+
     public func position(at pointer: CGPoint) -> CGRect? {
-        guard confirmed, !resized else { return nil }
+        guard followsPointer else { return nil }
         let predicted = origin.offsetBy(dx:round(pointer.x-down.x),dy:round(pointer.y-down.y))
         // Ignore jumps across screens, snapping and atypical cursor warps.
         guard abs(predicted.minX-last.minX) < 150, abs(predicted.minY-last.minY) < 150 else { return nil }
@@ -40,6 +42,32 @@ public enum FinderGeometry {
     /// displays placed above it or to its left.
     public static func cocoa(_ ax: CGRect, primaryTop: CGFloat) -> CGRect {
         CGRect(x:ax.minX,y:primaryTop - ax.maxY,width:ax.width,height:ax.height)
+    }
+
+    /// A confirmed drag can outrun a WindowServer read. Do not put the strip
+    /// back on the previous display until a new measurement agrees with it.
+    public static func moving(window: CGRect, drag: FinderDrag?, pointer: CGPoint,
+                              visible: [CGRect]) -> CGRect? {
+        if let drag, drag.followsPointer {
+            guard let predicted = drag.position(at:pointer) else { return nil }
+            return above(window:predicted,visible:visible)
+        }
+        return above(window:window,visible:visible)
+    }
+
+    /// On stacked displays the title bar may already be on the next screen
+    /// while most of the content is still on the previous one.
+    public static func above(window: CGRect, visible: [CGRect]) -> CGRect? {
+        var best: CGRect?
+        var width: CGFloat = 0
+        for screen in visible {
+            let overlap = window.intersection(screen).width
+            guard overlap > width,
+                  let strip = frame(window:window,visible:screen,toolbar:nil,controls:[]) else { continue }
+            best = strip
+            width = overlap
+        }
+        return best
     }
 
     /// Prefer the space immediately above the window. When tiled or maximised
