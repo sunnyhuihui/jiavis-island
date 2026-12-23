@@ -75,6 +75,34 @@ func finderChecks() throws {
         drag.observe(win)
         check(drag.position(at:moved) == nil,"requires a fresh gesture after resize")
     }
+    try fixture("Finder drag across stacked displays with a late window read") { _ in
+        let lower = CGRect(x:0,y:0,width:1440,height:900)
+        let upper = CGRect(x:0,y:900,width:1920,height:1080)
+        let win = CGRect(x:352,y:160,width:872,height:406)
+        let start = CGPoint(x:win.midX,y:win.maxY-24)
+        guard var drag = FinderDrag(window:win,pointer:start) else { preconditionFailure("title area") }
+        func frame(_ measured: CGRect, _ pointer: CGPoint) -> CGRect? {
+            FinderGeometry.moving(window:measured,drag:drag,pointer:pointer,visible:[lower,upper])
+        }
+        let first = win.offsetBy(dx:110,dy:56)
+        drag.observe(first)
+        let jumped = CGPoint(x:start.x-64,y:start.y+980)
+        check(frame(first,jumped) == nil,"never leave the strip behind on a stale screen")
+        let next = win.offsetBy(dx:-64,dy:980)
+        drag.observe(next)
+        let target = frame(next,jumped)
+        check(target?.minY == next.maxY && target?.midX == next.midX,"rejoin the same window on the upper display")
+        check(frame(next,CGPoint(x:jumped.x+22,y:jumped.y-12)) == target?.offsetBy(dx:22,dy:-12),"follow between reads")
+        let spanning = win.offsetBy(dx:0,dy:454)
+        drag.observe(spanning)
+        check(frame(spanning,CGPoint(x:start.x,y:start.y+454))?.minY == spanning.maxY,"follow the title even when most of the window is below")
+        let nearTop = win.offsetBy(dx:0,dy:320)
+        drag.observe(nearTop)
+        check(frame(nearTop,CGPoint(x:start.x,y:start.y+320)) == nil,"no safe strip above the title")
+        let resized = win.insetBy(dx:24,dy:6)
+        drag.observe(resized)
+        check(frame(resized,jumped)?.minY == resized.maxY,"use measured bounds for a resize")
+    }
     try fixture("Finder documents and path safety") { root in
         let assets = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("Resources/FinderTemplates")
