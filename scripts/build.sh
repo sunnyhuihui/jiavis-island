@@ -46,24 +46,25 @@ if [[ "$configuration" == release ]]; then
 fi
 cp Resources/Info.plist "$app/Contents/"
 cp Resources/GUIDE.txt LICENSE "$app/Contents/Resources/"
-cp -R integrations Resources/AgentIcons Resources/Jarvis01 "$app/Contents/Resources/"
+cp -R integrations Resources/AgentIcons Resources/Jarvis01 Resources/FinderTemplates "$app/Contents/Resources/"
 find "$app" \( -name .DS_Store -o -name '*.pyc' -o -name __pycache__ \) -delete
 swift scripts/Icon.swift "$stage/Island.iconset"
 iconutil -c icns "$stage/Island.iconset" -o "$app/Contents/Resources/Island.icns"
 identity="${SIGNING_IDENTITY:--}"
-args=(--force --sign "$identity" --options runtime)
-if [[ "$identity" != - ]]; then args+=(--timestamp); fi
+timestamp=--timestamp=none
+if [[ "$identity" != - && "$identity" != "Apple Development"* ]]; then timestamp=--timestamp; fi
+args=(--force --sign "$identity" --options runtime "$timestamp")
 codesign "${args[@]}" "$app/Contents/Helpers/jiavis"
 if [[ "${JARVIS_CLOUD:-NO}" == YES ]]; then
     container="${JARVIS_CONTAINER_YES:-iCloud.app.jiavis.island}"
     security cms -D -i "$JARVIS_MAC_PROFILE" -o "$stage/profile.plist"
-    swift scripts/CloudProfile.swift "$stage/profile.plist" "$stage/Cloud.entitlements" \
+    swift scripts/CloudProfile.swift "$stage/profile.plist" "$stage/Host.entitlements" \
         "$container" "$JARVIS_CLOUD_ENVIRONMENT" app.jiavis.island
     cp "$JARVIS_MAC_PROFILE" "$app/Contents/embedded.provisionprofile"
     plutil -insert JarvisCloudContainer -string "$container" "$app/Contents/Info.plist"
-    args+=(--entitlements "$stage/Cloud.entitlements")
 fi
-codesign "${args[@]}" "$app"
+python3 -B scripts/finder_bundle.py "$app" "$identity" "$timestamp"
+codesign "${args[@]}" --entitlements "$stage/Host.entitlements" "$app"
 codesign --verify --strict --deep --verbose=2 "$app"
 if [[ -d dist/jiavis-island.app ]]; then
     mv dist/jiavis-island.app "$stage/previous.app"

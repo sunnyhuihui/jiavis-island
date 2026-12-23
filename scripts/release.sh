@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ "${SIGNING_IDENTITY:-}" == "Apple Development"* ]]; then
+    echo "Use Apple Development only for local builds. Release with Developer ID or as an ad-hoc preview." >&2
+    exit 64
+fi
 bash scripts/test.sh
 UNIVERSAL=1 bash scripts/build.sh release
 version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Resources/Info.plist)
@@ -23,7 +27,7 @@ ditto -c -k --norsrc --noextattr --keepParent "$app" "$stage/$name-universal.zip
 ditto -x -k "$stage/$name-universal.zip" "$stage/extracted"
 codesign --verify --strict --deep "$stage/extracted/jiavis-island.app"
 "$stage/extracted/jiavis-island.app/Contents/Helpers/jiavis" --help >/dev/null
-cp -R .github .gitignore Package.swift README.md LICENSE Makefile Resources Sources Tests docs integrations scripts "$stage/$name/"
+cp -R .github .gitignore Package.swift README.md LICENSE Makefile Resources Sources Tests docs integrations scripts Finder "$stage/$name/"
 mkdir "$stage/$name/Watch"
 cp -R Watch/*.swift Watch/*.plist Watch/*.entitlements Watch/*.xcprivacy Watch/Assets.xcassets Watch/Tests "$stage/$name/Watch/"
 project=Watch/JarvisWatch.xcodeproj
