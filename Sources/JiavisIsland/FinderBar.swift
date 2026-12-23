@@ -8,6 +8,7 @@ final class AddressPanel: NSPanel {
 
     init(_ bar: FinderBar) {
         super.init(contentRect:bar.frame,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        appearance = bar.appearance // Keep the shared field editor and caret light-themed too.
         level = .floating
         isFloatingPanel = true
         becomesKeyOnlyIfNeeded = true
@@ -110,6 +111,8 @@ final class FinderBar: NSView, NSTextFieldDelegate {
         self.root = root
         self.pasteboard = pasteboard
         super.init(frame:CGRect(x:0,y:0,width:690,height:FinderGeometry.height))
+        // The strip belongs visually to Finder, independently of the Island theme.
+        appearance = NSAppearance(named:.aqua)
         wantsLayer = true
         icon.image = Self.folderIcon
         icon.imageScaling = .scaleProportionallyUpOrDown
@@ -189,11 +192,9 @@ final class FinderBar: NSView, NSTextFieldDelegate {
             shape.curve(to:NSPoint(x:h,y:b),controlPoint1:NSPoint(x:h-6,y:b+2),controlPoint2:NSPoint(x:h-4,y:b))
             shape.close()
         }
-        let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
-        let fill = NSColor.controlBackgroundColor
-        (fill.blended(withFraction:0.22,of:.windowBackgroundColor) ?? fill).setFill()
+        NSColor.white.setFill()
         shape.fill()
-        let edge = (dark ? NSColor.white : NSColor.black).withAlphaComponent(dark ? 0.21 : 0.26)
+        let edge = NSColor.black.withAlphaComponent(0.26)
         (editing ? NSColor.keyboardFocusIndicatorColor : (contrast ? NSColor.secondaryLabelColor : edge)).setStroke()
         shape.lineWidth = inset*2
         shape.stroke()
@@ -252,7 +253,7 @@ final class FinderBar: NSView, NSTextFieldDelegate {
             let button = PathButton(frame:CGRect(x:x,y:3,width:space-10,height:26))
             button.isBordered = false
             button.font = last ? currentFont : font
-            button.contentTintColor = last ? .labelColor : .labelColor.withAlphaComponent(0.7)
+            button.contentTintColor = .black
             button.cell?.lineBreakMode = .byTruncatingMiddle
             button.target = self
             button.title = part.map { titles[$0] } ?? "•••"
@@ -322,7 +323,7 @@ final class FinderBar: NSView, NSTextFieldDelegate {
     func edit() {
         guard let folder, !editing else { return }
         entry.stringValue = folder.path
-        entry.textColor = .labelColor
+        entry.textColor = .black
         entry.isHidden = false
         updateAppearance()
         crumbs.forEach { $0.isHidden = true }
@@ -338,7 +339,7 @@ final class FinderBar: NSView, NSTextFieldDelegate {
         window?.makeFirstResponder(nil)
         if window?.isKeyWindow == true { window?.resignKey() }
     }
-    func controlTextDidChange(_ obj: Notification) { entry.textColor = .labelColor }
+    func controlTextDidChange(_ obj: Notification) { entry.textColor = .black }
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) { cancel(); return true }
         guard commandSelector == #selector(NSResponder.insertNewline(_:)), let folder else { return false }
@@ -364,6 +365,14 @@ extension FinderBar {
         bar.display(folder)
         let buttons = bar.crumbs.compactMap { $0 as? PathButton }
         precondition(buttons.count >= 2)
+        for theme in [NSAppearance.Name.darkAqua, .aqua] {
+            let host = NSView(frame:bar.frame)
+            host.appearance = NSAppearance(named:theme)
+            host.addSubview(bar)
+            precondition(bar.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]) == .aqua)
+            precondition(buttons.allSatisfy { $0.contentTintColor == .black })
+            bar.removeFromSuperview()
+        }
         let parent = buttons[buttons.count-2]
         var requested: URL?
         bar.navigate = { requested = $0 }
@@ -378,9 +387,12 @@ extension FinderBar {
         requested = nil
         bar.edit()
         precondition(bar.editing && bar.entry.stringValue == folder.path)
+        precondition(bar.entry.textColor == .black)
         bar.entry.stringValue = "not-a-real-folder"
         end(#selector(NSResponder.insertNewline(_:)))
         precondition(bar.editing && requested == nil)
+        bar.controlTextDidChange(Notification(name:NSControl.textDidChangeNotification))
+        precondition(bar.entry.textColor == .black)
         end(#selector(NSResponder.cancelOperation(_:)))
         precondition(!bar.editing && requested == nil)
         bar.edit()
