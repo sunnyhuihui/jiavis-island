@@ -18,8 +18,7 @@ os.environ.setdefault("DEVELOPER_DIR", "/Applications/Xcode.app/Contents/Develop
 work = root / ".build/FinderLab.noindex"
 work.mkdir(exist_ok=True, parents=True)
 bundle = "app.jiavis.island.finderlab"
-shared = ["-D","FINDER_EXTENSION",*sorted(Path("Sources/IslandCore").glob("Finder*.swift")),
-          "Sources/JiavisIsland/FinderNewMenu.swift"]
+from finder_bundle import SHARED, embed
 target = os.uname().machine + "-apple-macosx13.0"
 
 def run(*args):
@@ -53,7 +52,7 @@ def sign(app, sandbox):
 
 def check():
     command = work / "check"
-    run("swiftc","-parse-as-library","-target",target,"-framework","FinderSync",*shared,
+    run("swiftc","-parse-as-library","-target",target,"-framework","FinderSync",*SHARED,
         "Finder/Extension/IslandFinder.swift","Finder/Checks/ChannelProbe.swift","-o",command)
     binaries = {}
     for name in ["host","peer"]:
@@ -127,9 +126,7 @@ def build():
     name = "Jarvis Island.app"
     with tempfile.TemporaryDirectory(dir=work) as stage:
         app = Path(stage)/name
-        ext = app/"Contents/PlugIns/JarvisFinder.appex"
-        for b in [app,ext]:
-            (b/"Contents/MacOS").mkdir(parents=True)
+        (app/"Contents/MacOS").mkdir(parents=True)
         res = app/"Contents/Resources"
         res.mkdir()
         shutil.copytree("Resources/FinderTemplates",res/"FinderTemplates")
@@ -142,16 +139,7 @@ def build():
                     CFBundleVersion="13", JarvisFinderGroup=group, JarvisFinderLab=True,
                     NSAppleEventsUsageDescription="点击路径后只在当前访达窗口或标签页跳转，不访问其他应用。")
         put(info,app/"Contents/Info.plist")
-        put({"CFBundleIdentifier":bundle+".menus","CFBundleName":"Jarvis 新建文件",
-             "CFBundleExecutable":"JarvisFinder","CFBundlePackageType":"XPC!",
-             "CFBundleVersion":info["CFBundleVersion"],"CFBundleShortVersionString":info["CFBundleShortVersionString"],
-             "LSMinimumSystemVersion":"13.0","JarvisFinderGroup":group,
-             "NSExtension":{"NSExtensionPointIdentifier":"com.apple.FinderSync","NSExtensionPrincipalClass":"IslandFinder"}},
-            ext/"Contents/Info.plist")
-        run("swiftc","-parse-as-library","-application-extension","-target",target,"-Xlinker","-e","-Xlinker",
-            "_NSExtensionMain","-framework","FinderSync",*shared,"Finder/Extension/IslandFinder.swift",
-            "-o",ext/"Contents/MacOS/JarvisFinder")
-        sign(ext,True)
+        embed(app,group,identity,"--timestamp=none")
         sign(app,False)
         dest = work/name
         if dest.exists():

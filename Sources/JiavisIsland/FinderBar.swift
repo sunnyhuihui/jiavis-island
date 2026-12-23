@@ -8,6 +8,7 @@ final class AddressPanel: NSPanel {
 
     init(_ bar: FinderBar) {
         super.init(contentRect:bar.frame,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        appearance = bar.appearance // Keep the shared field editor and caret light-themed too.
         level = .floating
         isFloatingPanel = true
         becomesKeyOnlyIfNeeded = true
@@ -82,6 +83,9 @@ private final class PathButton: NSButton {
 final class FinderBar: NSView, NSTextFieldDelegate {
     static let folderIcon = NSWorkspace.shared.icon(for:.folder)
     var navigate: ((URL) -> Void)?
+    var newFiles: ((URL) -> NSMenu?)? {
+        didSet { newButton.isHidden = newFiles == nil; rebuild() }
+    }
     var openSettings: () -> Void = {}
     var inToolbar = false { didSet { if oldValue != inToolbar { updateAppearance(); rebuild() } } }
     private(set) var folder: URL?
@@ -94,6 +98,7 @@ final class FinderBar: NSView, NSTextFieldDelegate {
     }
     private let entry = NSTextField()
     private let copyButton = PathButton()
+    private let newButton = PathButton()
     private let settingsButton = PathButton()
     private let icon = NSImageView()
     private var crumbs = [NSView]()
@@ -106,6 +111,8 @@ final class FinderBar: NSView, NSTextFieldDelegate {
         self.root = root
         self.pasteboard = pasteboard
         super.init(frame:CGRect(x:0,y:0,width:690,height:FinderGeometry.height))
+        // The strip belongs visually to Finder, independently of the Island theme.
+        appearance = NSAppearance(named:.aqua)
         wantsLayer = true
         icon.image = Self.folderIcon
         icon.imageScaling = .scaleProportionallyUpOrDown
@@ -127,6 +134,17 @@ final class FinderBar: NSView, NSTextFieldDelegate {
         copyButton.target = self
         copyButton.action = #selector(copyCurrent)
         addSubview(copyButton)
+        newButton.isBordered = false
+        newButton.title = ""
+        newButton.image = NSImage(systemSymbolName:"doc.badge.plus",accessibilityDescription:nil)
+        newButton.contentTintColor = .labelColor.withAlphaComponent(0.7)
+        newButton.toolTip = "在当前目录新建文件"
+        newButton.setAccessibilityLabel("新建文件")
+        newButton.target = self
+        newButton.action = #selector(showTemplates)
+        newButton.alternate = { [weak self] in self?.showTemplates() }
+        newButton.isHidden = true
+        addSubview(newButton)
         settingsButton.isBordered = false
         settingsButton.title = ""
         settingsButton.image = NSImage(systemSymbolName:"gearshape",accessibilityDescription:nil)
@@ -174,18 +192,25 @@ final class FinderBar: NSView, NSTextFieldDelegate {
             shape.curve(to:NSPoint(x:h,y:b),controlPoint1:NSPoint(x:h-6,y:b+2),controlPoint2:NSPoint(x:h-4,y:b))
             shape.close()
         }
-        let dark = effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
-        let fill = NSColor.controlBackgroundColor
-        (fill.blended(withFraction:0.22,of:.windowBackgroundColor) ?? fill).setFill()
+        NSColor.white.setFill()
         shape.fill()
-        let edge = (dark ? NSColor.white : NSColor.black).withAlphaComponent(dark ? 0.21 : 0.26)
+        let edge = NSColor.black.withAlphaComponent(0.26)
         (editing ? NSColor.keyboardFocusIndicatorColor : (contrast ? NSColor.secondaryLabelColor : edge)).setStroke()
         shape.lineWidth = inset*2
         shape.stroke()
     }
     @objc private func settings() { cancel(); openSettings() }
+    @objc private func showTemplates() {
+        cancel()
+        guard let folder, let menu = newFiles?(folder) else { flash("lock.fill",good:false); return }
+        menu.popUp(positioning:nil,at:NSPoint(x:newButton.frame.minX,y:-2),in:self)
+    }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard !editing, let folder else { return nil }
+        return newFiles?(folder)
+    }
     override func resetCursorRects() {
-        addCursorRect(CGRect(x:30,y:2,width:max(0,bounds.width-95),height:28),cursor:.iBeam)
+        addCursorRect(CGRect(x:30,y:2,width:max(0,bounds.width-95-extraWidth),height:28),cursor:.iBeam)
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { edit() }
@@ -201,10 +226,12 @@ final class FinderBar: NSView, NSTextFieldDelegate {
         super.layout()
         if bounds.width != lastWidth { rebuild() }
     }
+    private var extraWidth: CGFloat { newButton.isHidden ? 0 : 29 }
     private func rebuild() {
         lastWidth = bounds.width
         icon.frame = CGRect(x:inToolbar ? 10 : 14,y:6,width:20,height:20)
-        entry.frame = CGRect(x:38,y:7,width:max(40,bounds.width-108),height:18)
+        entry.frame = CGRect(x:38,y:7,width:max(40,bounds.width-108-extraWidth),height:18)
+        newButton.frame = CGRect(x:bounds.width-94,y:3,width:27,height:26)
         copyButton.frame = CGRect(x:bounds.width-65,y:3,width:27,height:26)
         settingsButton.frame = CGRect(x:bounds.width-36,y:3,width:27,height:26)
         guard let folder else { return }
@@ -215,7 +242,7 @@ final class FinderBar: NSView, NSTextFieldDelegate {
         let titles = paths.map { $0.path == "/" ? "Mac" : $0.lastPathComponent }
         let font = NSFont.systemFont(ofSize:12.5)
         let currentFont = NSFont.systemFont(ofSize:12.5,weight:.semibold)
-        let budget = max(120,bounds.width-109)
+        let budget = max(96,bounds.width-109-extraWidth)
         let cap = min(174,(budget-38)/2)
         let widths = titles.map { min(cap,ceil(($0 as NSString).size(withAttributes:[.font:currentFont]).width)+25) }
         let visible = FinderPath.visibleLevels(widths:widths,available:budget)
@@ -226,7 +253,7 @@ final class FinderBar: NSView, NSTextFieldDelegate {
             let button = PathButton(frame:CGRect(x:x,y:3,width:space-10,height:26))
             button.isBordered = false
             button.font = last ? currentFont : font
-            button.contentTintColor = last ? .labelColor : .labelColor.withAlphaComponent(0.7)
+            button.contentTintColor = .black
             button.cell?.lineBreakMode = .byTruncatingMiddle
             button.target = self
             button.title = part.map { titles[$0] } ?? "•••"
@@ -296,7 +323,7 @@ final class FinderBar: NSView, NSTextFieldDelegate {
     func edit() {
         guard let folder, !editing else { return }
         entry.stringValue = folder.path
-        entry.textColor = .labelColor
+        entry.textColor = .black
         entry.isHidden = false
         updateAppearance()
         crumbs.forEach { $0.isHidden = true }
@@ -312,7 +339,7 @@ final class FinderBar: NSView, NSTextFieldDelegate {
         window?.makeFirstResponder(nil)
         if window?.isKeyWindow == true { window?.resignKey() }
     }
-    func controlTextDidChange(_ obj: Notification) { entry.textColor = .labelColor }
+    func controlTextDidChange(_ obj: Notification) { entry.textColor = .black }
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) { cancel(); return true }
         guard commandSelector == #selector(NSResponder.insertNewline(_:)), let folder else { return false }
@@ -338,6 +365,14 @@ extension FinderBar {
         bar.display(folder)
         let buttons = bar.crumbs.compactMap { $0 as? PathButton }
         precondition(buttons.count >= 2)
+        for theme in [NSAppearance.Name.darkAqua, .aqua] {
+            let host = NSView(frame:bar.frame)
+            host.appearance = NSAppearance(named:theme)
+            host.addSubview(bar)
+            precondition(bar.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]) == .aqua)
+            precondition(buttons.allSatisfy { $0.contentTintColor == .black })
+            bar.removeFromSuperview()
+        }
         let parent = buttons[buttons.count-2]
         var requested: URL?
         bar.navigate = { requested = $0 }
@@ -352,9 +387,12 @@ extension FinderBar {
         requested = nil
         bar.edit()
         precondition(bar.editing && bar.entry.stringValue == folder.path)
+        precondition(bar.entry.textColor == .black)
         bar.entry.stringValue = "not-a-real-folder"
         end(#selector(NSResponder.insertNewline(_:)))
         precondition(bar.editing && requested == nil)
+        bar.controlTextDidChange(Notification(name:NSControl.textDidChangeNotification))
+        precondition(bar.entry.textColor == .black)
         end(#selector(NSResponder.cancelOperation(_:)))
         precondition(!bar.editing && requested == nil)
         bar.edit()
@@ -376,6 +414,12 @@ extension FinderBar {
         precondition(openings == 1 && !bar.editing)
         bar.inToolbar = true
         precondition(bar.crumbs.allSatisfy { $0.frame.maxX <= bar.copyButton.frame.minX })
+        bar.newFiles = { _ in NSMenu(title:"新建文件") }
+        precondition(!bar.newButton.isHidden && bar.newButton.frame.maxX < bar.copyButton.frame.minX)
+        precondition(bar.crumbs.allSatisfy { $0.frame.maxX <= bar.newButton.frame.minX })
+        precondition(bar.entry.frame.maxX <= bar.newButton.frame.minX)
+        bar.newFiles = nil
+        precondition(bar.newButton.isHidden)
         print("✓ Finder · path clicks, copy, invalid destination, Esc, Return, overflow and narrow settings access")
     }
 }

@@ -6,7 +6,7 @@ import UserNotifications
 import IslandCore
 
 private enum Page: String, CaseIterable {
-    case general = "工作台", appearance = "外观与图标", launch = "快速启动", finder = "访达增强", agents = "接入 Agent", rules = "自动确认", watch = "Apple Watch", about = "关于与更新"
+    case general = "工作台", appearance = "外观与图标", launch = "快速启动", finder = "访达+", agents = "接入 Agent", rules = "自动确认", watch = "Apple Watch", about = "关于与更新"
     var icon: String {
         switch self {
         case .general: return "menubar.rectangle"
@@ -29,7 +29,7 @@ final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
     @Published var openCodeVersion: OpenCodeInstaller.Version?
     var sourcesChanged: (AgentSources) -> Void = { _ in }
     let bridge: Bridge
-    let finder: FinderFeature?
+    let finder: FinderFeature
     let model: IslandModel
     let hotkeys: HotKeys
     private var window: NSWindow?
@@ -49,7 +49,7 @@ final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
 
     init(model: IslandModel, hotkeys: HotKeys, home: URL) {
         self.home = home
-        finder = FinderFeature.packaged ? FinderFeature(root:model.library.root) : nil
+        finder = FinderFeature(root:model.library.root)
         self.sources = .load(root:model.library.root)
         self.model = model
         self.hotkeys = hotkeys
@@ -60,7 +60,7 @@ final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
         bridge = Bridge(root: model.library.root)
         policy = (try? LocalData.read(ApprovalPolicy.self, at: bridge.policy)) ?? ApprovalPolicy()
         super.init()
-        finder?.openSettings = { [weak self] in self?.show(finderPage:true) }
+        finder.openSettings = { [weak self] in self?.show(finderPage:true) }
     }
 
     #if DEBUG
@@ -68,14 +68,13 @@ final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
     #endif
 
     func show(agents: Bool = false, finderPage: Bool = false) {
-        if finderPage, finder != nil { page = .finder }
+        if finderPage { page = .finder }
         if agents { page = .agents }
         if !FinderFeature.isLab {
             installed = Set(HookInstaller.Client.allCases.filter { installer.installed($0) })
             openCodeVersion = openCode.installed
-        } else if window != nil {
-            finder?.refresh(inspectingSettings:true)
         }
+        if window != nil && page == .finder { finder.refresh(inspectingSettings:true) }
         if window == nil {
             let size = FinderFeature.isLab ? FinderPage.labSize : NSSize(width:750,height:556)
             let win = NSWindow(contentRect: NSRect(origin:.zero,size:size),
@@ -202,8 +201,8 @@ struct PreferencesView: View {
     @ObservedObject var model: IslandModel
     @ObservedObject var keys: HotKeys
     var body: some View {
-        if FinderFeature.isLab, let finder = prefs.finder {
-            FinderPage(feature:finder)
+        if FinderFeature.isLab {
+            FinderPage(feature:prefs.finder)
         } else {
             settings
         }
@@ -215,7 +214,7 @@ struct PreferencesView: View {
                     Mascot(book:model.artwork,size:30,active:model.animate && model.working > 0)
                     Text("jiavis-island").font(.system(size: 16, weight: .semibold, design: .rounded))
                 }.padding(.leading, 9).padding(.bottom, 23)
-                ForEach(Page.allCases.filter { $0 != .finder || prefs.finder != nil }, id: \.self) { item in
+                ForEach(Page.allCases, id: \.self) { item in
                     Button {
                         prefs.page = item
                         prefs.feedback = ""
@@ -242,7 +241,7 @@ struct PreferencesView: View {
                         switch prefs.page {
                         case .general: general
                         case .launch: launch
-                        case .finder: if let feature = prefs.finder { FinderPage(feature:feature) }
+                        case .finder: FinderPage(feature:prefs.finder)
                         case .appearance: AppearancePage(model:model,book:model.artwork)
                         case .agents: agents
                         case .rules: rules

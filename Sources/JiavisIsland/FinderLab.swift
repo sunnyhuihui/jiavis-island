@@ -27,7 +27,8 @@ final class FinderLab: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @MainActor func showExample() {
-        guard let prefs, let feature = prefs.finder, feature.options.enabled, destination == nil else { return }
+        guard let prefs, prefs.finder.options.enabled, destination == nil else { return }
+        let feature = prefs.finder
         do {
             if example == nil { example = try FinderExample(feature:feature,location:prefs.model.library.root) }
             example?.show()
@@ -108,7 +109,8 @@ final class FinderLab: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if destination == nil {
             installMenu()
             showSettings()
-            if args.contains("--exercise-finder"), let feature = config.finder {
+            if args.contains("--exercise-finder") {
+                let feature = config.finder
                 Task { @MainActor in
                     await FinderTrial.run(feature,folder:self.specimen,output:root.appendingPathComponent("LiveTrial")) {
                         self.openFolder()
@@ -156,7 +158,8 @@ final class FinderLab: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @MainActor private func render() async {
-        guard let prefs, let feature = prefs.finder, let destination else { exit(2) }
+        guard let prefs, let destination else { exit(2) }
+        let feature = prefs.finder
         do {
             let view = PreferencesView(prefs:prefs,model:prefs.model,keys:prefs.hotkeys)
             for (label,scheme) in [("light",ColorScheme.light),("dark",ColorScheme.dark)] {
@@ -181,7 +184,7 @@ final class FinderLab: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSApp.terminate(nil)
         } catch { print("Finder capture failed",error.localizedDescription); exit(2) }
     }
-    func applicationWillTerminate(_ notification: Notification) { prefs?.finder?.stop() }
+    func applicationWillTerminate(_ notification: Notification) { prefs?.finder.stop() }
 }
 
 struct BarSample: NSViewRepresentable {

@@ -66,9 +66,15 @@ public struct FinderOptions: Codable, Equatable, Sendable {
     public var valid: Bool {
         templates.count <= 48 && Set(templates.map(\.id)).count == templates.count && templates.allSatisfy(\.valid)
     }
-    public static func load(_ file: URL) throws -> Self {
+    public static func load(_ file: URL, preview: URL? = nil) throws -> Self {
         do { return try JSONDecoder().decode(Self.self,from:Data(contentsOf:file)) }
-        catch let error as CocoaError where error.code == .fileReadNoSuchFile { return Self() }
+        catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            guard let preview, FileManager.default.fileExists(atPath:preview.path) else { return Self() }
+            guard preview.resolvingSymlinksInPath().path == preview.standardizedFileURL.path,
+                  try preview.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile == true
+            else { throw CocoaError(.fileReadCorruptFile) }
+            return try load(preview)
+        }
     }
 }
 

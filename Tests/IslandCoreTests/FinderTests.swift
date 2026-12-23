@@ -27,6 +27,28 @@ func finderChecks() throws {
         try Data("{".utf8).write(to:url)
         rejects("corrupt preferences do not silently re-enable") { _ = try FinderOptions.load(url) }
     }
+    try fixture("Finder+ adopts preview choices only on first launch") { root in
+        let preview = root.appendingPathComponent("Preview.json")
+        let file = root.appendingPathComponent("Finder.json")
+        var previous = FinderOptions()
+        previous.enabled = false
+        previous.newFile = false
+        previous.templates.insert(FinderTemplate("项目计划","md",content:"# 计划"),at:0)
+        try LocalData.save(previous,at:preview)
+        let original = try Data(contentsOf:preview)
+        let initial = try FinderOptions.load(file,preview:preview)
+        check(initial == previous,"preserve preview switch states, order and custom templates")
+        try LocalData.save(FinderOptions(),at:file)
+        try check(FinderOptions.load(file,preview:preview) == FinderOptions(),"never replace main app settings")
+        try Data("{".utf8).write(to:file)
+        rejects("do not overwrite damaged main settings") { _ = try FinderOptions.load(file,preview:preview) }
+        try check(Data(contentsOf:preview) == original,"preview retained")
+        try FileManager.default.removeItem(at:file)
+        try Data("{".utf8).write(to:preview)
+        rejects("corrupt preview cannot re-enable Finder") { _ = try FinderOptions.load(file,preview:preview) }
+        try FileManager.default.removeItem(at:preview)
+        try check(FinderOptions.load(file,preview:preview) == FinderOptions(),"no previous preview")
+    }
     try fixture("Finder window coordinates, tiling and available toolbar space") { _ in
         let left = CGRect(x:-1920,y:-180,width:1920,height:1080)
         let top = CGRect(x:0,y:900,width:1800,height:1200)

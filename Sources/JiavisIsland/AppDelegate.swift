@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         activity.start()
         if model.library.hasLoadError { showError(ShortcutError.corruptData) }
         if keys.issue != nil { settings() } else { model.introduce(keys.summary) }
+        if CommandLine.arguments.contains("--finder-settings") { preferences.show(finderPage:true) }
         preferences.updates.checkAtLaunch()
     }
 
@@ -138,6 +139,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             menu.addItem(ActionItem("收起刘海", symbol: "chevron.up") { [weak self] in self?.panel.collapse() })
         }
         menu.addItem(.separator())
+        menu.addItem(ActionItem("访达+ 设置…", symbol: "folder.badge.gearshape") { [weak self] in
+            self?.panel.collapse()
+            self?.launcher?.hide()
+            self?.preferences.show(finderPage:true)
+        })
         menu.addItem(ActionItem("设置…", symbol: "gearshape", key: ",") { [weak self] in self?.settings() })
         menu.addItem(ActionItem("检查更新…", symbol: "arrow.down.circle") { [weak self] in self?.preferences.updates.check() })
         menu.addItem(ActionItem("退出 jiavis-island", symbol: "power", key: "q") { NSApp.terminate(nil) })
@@ -173,7 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationWillTerminate(_ notification: Notification) {
         preferences?.updates.cancel()
-        preferences?.finder?.stop()
+        preferences?.finder.stop()
         model.watch.disconnect()
         replies?.stop()
         activity?.stop()

@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import IslandCore
+import QuartzCore
 
 private extension AXUIElement {
     // One IPC round trip per element. Finder can be busy during a live resize,
@@ -37,6 +38,7 @@ struct FinderSurface {
     }
 
     static func match(pid: pid_t, window: CGRect, top: CGFloat) -> Self? {
+        dispatchPrecondition(condition:.onQueue(.main))
         guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],
                                                      kCGNullWindowID) as? [[String:Any]] else { return nil }
         for row in rows {
@@ -49,22 +51,56 @@ struct FinderSurface {
         return nil
     }
 
-    func sample(top: CGFloat, receive: @escaping @MainActor (CGRect?) -> Void) -> Task<Void,Never> {
-        Task.detached(priority:.high) {
-            let rect = read(top:top)
-            await MainActor.run { if !Task.isCancelled { receive(rect) } }
-        }
-    }
-
     func read(top: CGFloat) -> CGRect? {
+        // Never race a window-list read against AppKit committing the panel
+        // on the same WindowServer connection. Both can stall for ~500 ms.
+        dispatchPrecondition(condition:.onQueue(.main))
         guard let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow,id) as? [[String:Any]],
               let row = rows.first, row[kCGWindowNumber as String] as? CGWindowID == id else { return nil }
         return Self.bounds(row,owner:pid,top:top)
     }
 }
 
+/// Only alive during a drag. Use a screen link so the clock keeps running
+/// when the strip has to hide at a display edge. The link retains its
+/// target, so keep that target separate from the owner of the link.
+final class FinderFrameClock {
+    private final class Target {
+        let frame: () -> Void
+        init(_ frame: @escaping () -> Void) { self.frame = frame }
+        @objc func tick(_ sender: AnyObject) { frame() }
+    }
+
+    let screen: NSScreen
+    private let invalidate: () -> Void
+
+    init(on screen: NSScreen, frame: @escaping () -> Void) {
+        self.screen = screen
+        let fps = screen.maximumFramesPerSecond > 0 ? screen.maximumFramesPerSecond : 60
+        if #available(macOS 14, *) {
+            let link = screen.displayLink(target:Target(frame),selector:#selector(Target.tick(_:)))
+            let rate = Float(fps)
+            link.preferredFrameRateRange = CAFrameRateRange(minimum:rate,maximum:rate,preferred:rate)
+            link.add(to:.main,forMode:.common)
+            invalidate = { link.invalidate() }
+        } else {
+            let timer = Timer(timeInterval:1/Double(fps),repeats:true) { _ in frame() }
+            RunLoop.main.add(timer,forMode:.common)
+            invalidate = { timer.invalidate() }
+        }
+    }
+
+    deinit { invalidate() }
+}
+
 final class FinderFollower {
     private let bar = FinderBar()
+    var newFiles: ((URL) -> NSMenu?)? {
+        didSet {
+            revision &+= 1
+            bar.newFiles = newFiles
+        }
+    }
     var openSettings: () -> Void {
         get { bar.openSettings }
         set { bar.openSettings = newValue }
@@ -85,11 +121,11 @@ final class FinderFollower {
     private var afterTransition: DispatchWorkItem?
     private var surface: FinderSurface?
     private var windowFrame: CGRect?
-    private var motion: Task<Void,Never>?
+    private var clock: FinderFrameClock?
     private var drag: FinderDrag?
+    private var contentPress = false
     private var motionScreens = [CGRect]()
-    private var tracking = false
-    private var anotherMove = false
+    private var tracking: Bool { clock != nil }
     private var window: AXUIElement?
     private var revision = 0
     private var navigating = false
@@ -181,15 +217,21 @@ final class FinderFollower {
             if event.type == .leftMouseDown {
                 self.endMotion()
                 if let frame = self.windowFrame, self.panel.isVisible {
-                    self.drag = FinderDrag(window:frame,pointer:NSEvent.mouseLocation)
+                    // The live pointer may have moved several frames by the
+                    // time this monitor receives the original mouse-down.
+                    let point: CGPoint
+                    if let p = event.cgEvent?.location, let top = NSScreen.screens.first?.frame.maxY {
+                        point = CGPoint(x:p.x,y:top-p.y)
+                    } else { point = NSEvent.mouseLocation }
+                    self.drag = FinderDrag(window:frame,pointer:point)
+                    // Moving files or selecting rows does not need a frame
+                    // clock. An actual AX move/resize can still start it.
+                    self.contentPress = self.drag == nil && frame.insetBy(dx:10,dy:10).contains(point)
                 }
             } else if event.type == .leftMouseDragged {
-                if !self.trackMotion() { self.schedule(immediate:true) }
+                if !self.contentPress && !self.trackMotion() { self.schedule(immediate:true) }
             } else {
-                let moved = self.tracking
-                if moved && self.drag?.followsPointer == true { self.placeWhileMoving() }
-                self.endMotion()
-                self.schedule(immediate:moved)
+                self.finishMotion()
             }
         }
         schedule()
@@ -252,46 +294,45 @@ final class FinderFollower {
         DispatchQueue.main.asyncAfter(deadline:.now()+0.65,execute:item)
     }
 
-    // The normal AX query also reads the folder, toolbar and tab. While
-    // dragging we only need one window's bounds. Keep one read in flight,
-    // discard obsolete positions, and never put a timer on the idle path.
+    // Mouse and AX notifications can arrive in bursts or go quiet during
+    // window tracking. Use them to start one clock, not to enqueue frames.
     private func trackMotion() -> Bool {
-        guard enabled, let surface, pid == surface.pid, !bar.editing, !navigating,
-              tracking || panel.isVisible else { return false }
-        if drag?.followsPointer == true { placeWhileMoving() }
-        if motion != nil { anotherMove = true; return true }
-        guard let top = NSScreen.screens.first?.frame.maxY else { return false }
-        if !tracking {
-            tracking = true
-            motionScreens = NSScreen.screens.map(\.visibleFrame)
-            pending?.cancel()
-            pending = nil
-            reading?.cancel()
-            reading = nil
-            changedDuringRequest = false
-        }
-        motion = surface.sample(top:top) { [weak self] rect in
-            guard let self, self.tracking else { return }
-            self.motion = nil
-            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == surface.pid
-            else { self.detach(); return }
-            guard let rect else { self.hide(); self.schedule(immediate:true); return }
-            self.drag?.observe(rect)
-            if self.windowFrame != rect {
-                self.windowFrame = rect
-                self.placeWhileMoving()
-            }
-            if self.anotherMove {
-                self.anotherMove = false
-                _ = self.trackMotion()
-            }
-        }
+        if tracking { return true }
+        guard enabled, let surface, pid == surface.pid, !bar.editing, !navigating, panel.isVisible,
+              let screen = panel.screen ?? NSScreen.main else { return false }
+        motionScreens = NSScreen.screens.map(\.visibleFrame)
+        pending?.cancel()
+        pending = nil
+        reading?.cancel()
+        reading = nil
+        changedDuringRequest = false
+        beginFrames(on:screen)
+        moveFrame()
         return true
     }
 
-    private func placeWhileMoving() {
+    private func beginFrames(on screen: NSScreen) {
+        clock = FinderFrameClock(on:screen) { [weak self] in self?.moveFrame() }
+    }
+
+    private func moveFrame() {
+        guard tracking, let surface else { return }
+        guard NSEvent.pressedMouseButtons & 1 != 0 else { finishMotion(); return }
+        let point = NSEvent.mouseLocation
+        // Confirm translation first. After that use the current pointer,
+        // resampling only when the prediction exceeds its safety bound.
+        if drag?.position(at:point) == nil {
+            guard let top = NSScreen.screens.first?.frame.maxY, let rect = surface.read(top:top)
+            else { hide(); schedule(); return }
+            drag?.observe(rect)
+            windowFrame = rect
+        }
+        placeWhileMoving(at:point)
+    }
+
+    private func placeWhileMoving(at point: CGPoint) {
         guard let windowFrame, let frame = FinderGeometry.moving(window:windowFrame,drag:drag,
-                pointer:NSEvent.mouseLocation,visible:motionScreens) else {
+                pointer:point,visible:motionScreens) else {
             // A stale screen or an inside gap is unsafe until remeasured.
             if panel.isVisible { panel.orderOut(nil) }
             return
@@ -299,15 +340,21 @@ final class FinderFollower {
         bar.inToolbar = false
         panel.place(frame)
         if !panel.isVisible { panel.orderFrontRegardless() }
+        if let current = panel.screen, current != clock?.screen { beginFrames(on:current) }
+    }
+
+    private func finishMotion() {
+        let moved = tracking
+        if moved && drag?.followsPointer == true { placeWhileMoving(at:NSEvent.mouseLocation) }
+        endMotion()
+        schedule(immediate:moved)
     }
 
     private func endMotion() {
+        clock = nil
         drag = nil
+        contentPress = false
         motionScreens.removeAll()
-        tracking = false
-        anotherMove = false
-        motion?.cancel()
-        motion = nil
     }
 
     private func schedule(immediate: Bool = false) {
@@ -388,12 +435,6 @@ final class FinderFollower {
         let previous = window, cached = surface
         reading = Task.detached(priority:.userInitiated) { [weak self] in
             let result = Snapshot.read(app,screens:screens,locate:locate)
-            let target = result.flatMap { snapshot -> FinderSurface? in
-                if let previous, let cached, CFEqual(previous,snapshot.window) { return cached }
-                guard let top = screens.first?.bounds.maxY else { return nil }
-                return FinderSurface.match(pid:pid,window:snapshot.bounds,top:top)
-            }
-            let onScreen = !first || target != nil || (result != nil && AppWindows.count(for:pid) != 0)
             await MainActor.run { [weak self] in
                 guard let self, !Task.isCancelled else { return }
                 self.reading = nil
@@ -405,7 +446,11 @@ final class FinderFollower {
                     if !moving { return }
                 }
                 guard self.revision == request else { return }
-                guard onScreen, let result else { self.hide(); return }
+                guard let result, let top = screens.first?.bounds.maxY else { self.hide(); return }
+                let target: FinderSurface?
+                if let previous, let cached, CFEqual(previous,result.window) { target = cached }
+                else { target = FinderSurface.match(pid:pid,window:result.bounds,top:top) }
+                guard !first || target != nil || AppWindows.count(for:pid) != 0 else { self.hide(); return }
                 self.update(result,target:target,moving:moving)
             }
         }
@@ -445,6 +490,28 @@ final class FinderFollower {
         panel.place(frame)
         bar.display(folder)
         if !panel.isVisible { panel.orderFrontRegardless() }
+    }
+
+    // The panel can outlive a tab switch. Verify the focused window and
+    // its current folder again before committing a file from the strip.
+    func confirm(_ folder: URL, action: @escaping () -> Void) {
+        guard enabled, !navigating, let app, let window, panel.isVisible,
+              bar.folder == folder, newFiles != nil else { return }
+        let request = revision
+        let canAskFinder = automation
+        queue.async { [weak self] in
+            guard let focused = app.element(kAXFocusedWindowAttribute), CFEqual(focused,window) else { return }
+            let doc = focused.string(kAXDocumentAttribute).flatMap { URL(string:$0) }
+            let actual = doc ?? (canAskFinder ? FinderNavigation.current()?.folder : nil)
+            DispatchQueue.main.async {
+                guard let self, self.enabled, self.revision == request, self.panel.isVisible,
+                      self.bar.folder == folder, actual?.isFileURL == true, (actual?.host ?? "").isEmpty,
+                      actual?.standardizedFileURL.path == folder.standardizedFileURL.path,
+                      NSWorkspace.shared.frontmostApplication?.processIdentifier == self.pid
+                else { return }
+                action()
+            }
+        }
     }
 
     private func jump(_ destination: URL) {
