@@ -84,7 +84,8 @@ Mac 运行 Agent，iPhone 带走进度和待办，Apple Watch 负责快速决定
 - 在仓库根目录运行 `python3 -B scripts/Jarvis-Mobile-Install.command --install` 构建、签名并安装。升级请沿用原开发团队和应用标识，保留原 App。若个人团队无法注册默认标识，在 Xcode 配置自己的 `MOBILE_APP_ID` 并用 Xcode 安装。以下脚本仅用于默认标识。
 - 使用 `python3 -B scripts/Jarvis-Mobile-Install.command --check` 前保存手机上的草稿。它会重新打开手机 App 以获取本次连接结果，不更改配对或提交任务。手表上打开「Jarvis 随行」并点刷新。等待 iPhone 报告版本匹配，旧缓存不代表本次安装成功。
 - 手机已安装但锁屏时，只需解锁打开 Jarvis。开发机还可用 `python3 -B scripts/Jarvis-Mobile-Install.command --launch` 重试启动检测，使用 `--verify` 核对签名、到期日和版本。
-- 若手表未自动安装，可在 iPhone 的 **Watch → 我的手表 → 可用 App** 中找到 Jarvis 随行。参见 [Apple 的手表安装说明](https://support.apple.com/zh-cn/109023)。
+- **个人团队请从 Mac 直装手表**。手机与手表已配对时，Xcode 仍需要单独连上手表。安装脚本会先核对手机版本，再尝试直连手表。手表解锁靠近 Mac，开启 Wi-Fi，尽量使用允许设备互通的同一网络，在 [Xcode 设备管理](https://developer.apple.com/documentation/xcode/managing-your-simulated-and-physical-devices-in-device-hub)中确认可连接。[个人团队的描述文件有效期为 7 天](https://developer.apple.com/help/account/basics/about-your-developer-account)，到期需重签。
+- 手机 Watch App 转圈后又变回「安装」，若日志同时出现 \`MIInstallerErrorDomain 111\` 和 \`free provisioning profile\`，表明系统在校验安装来源时拒绝了这次转装。保留配对，用下方的手表直装入口。若 Xcode 返回 \`RemotePairingError 1001\` 并提示超时，先解决 Mac 到手表的连接。
 - **只更新手表**。手表和 iPhone 都与 Xcode 连通，手机版本与本地已签名组件匹配时，执行 `python3 -B scripts/Jarvis-Mobile-Install.command --watch`。脚本在表上缺少应用或版本较旧时才安装，不卸载、不重配。
 - 手机的[随行版安装状态](https://developer.apple.com/documentation/watchconnectivity/wcsession/iswatchappinstalled)与[当前可连接状态](https://developer.apple.com/documentation/watchconnectivity/wcsession/isreachable)分开判断。历史记录、上次回报的版本和手机包内的版本都不能单独证明表上正在运行的版本。
 - Mac 的 `.dmg`、未签名归档和个人真机开发包都不能用来向同事分发手机应用。多人试用建议另行准备 Apple Developer Program、APNs、隐私说明和 TestFlight。
