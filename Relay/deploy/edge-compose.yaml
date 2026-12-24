@@ -1,0 +1,21 @@
+name: jarvis-island-edge
+services:
+  ingress:
+    image: "${NGINX_IMAGE:?pin existing nginx digest}"
+    pull_policy: never
+    entrypoint: ["nginx","-g","daemon off;"]
+    network_mode: host
+    read_only: true
+    user: "0:0"
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=12m"]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE, SETUID, SETGID, CHOWN]
+    pids_limit: 24
+    mem_limit: 80m
+    cpus: 0.40
+    volumes:
+      - ./conf:/etc/nginx:ro
+      - ./identity:/identity:ro
+    logging: {driver: local, options: {max-size: '4m', max-file: '2'}}

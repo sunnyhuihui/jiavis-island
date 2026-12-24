@@ -1,0 +1,28 @@
+name: jarvis-island
+services:
+  jarvis-island-http:
+    image: "${APP_IMAGE:?set APP_IMAGE to a tested Linux amd64 image}"
+    pull_policy: never
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.50
+    pids_limit: 96
+    read_only: true
+    user: "65532:65532"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging: {driver: local, options: {max-size: '8m', max-file: '3'}}
+    env_file:
+      - ${ISLAND_SECRETS:?provide a private directory outside the repository}/mysql.env
+      - ${ISLAND_SECRETS:?provide a private directory outside the repository}/redis.env
+    environment: {TZ: UTC, GOMEMLIMIT: 128MiB, GOMAXPROCS: '2'}
+    networks: [web, data]
+    healthcheck:
+      test: ["CMD", "/relay", "check"]
+      interval: 25s
+      start_period: 5s
+      timeout: 6s
+      retries: 3
+networks:
+  web: {name: "${ISLAND_WEB_NETWORK:?set web network}", external: true}
+  data: {name: "${ISLAND_DATA_NETWORK:?set data network}", external: true}

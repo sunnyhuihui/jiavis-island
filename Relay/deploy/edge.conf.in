@@ -1,0 +1,58 @@
+user nginx;
+worker_processes 1;
+pid /tmp/nginx.pid;
+error_log /dev/stderr warn;
+events { worker_connections 768; }
+stream {
+    # Connect speaks TLS over TCP with no HTTP ALPN, including its IP-pinned
+    # client. No TLS termination, protocol injection or re-encoding on that path.
+    map $ssl_preread_alpn_protocols $target {
+        ~\bh2\b                127.0.0.1:14443;
+        ~\bhttp/1\.1\b          127.0.0.1:14443;
+        default                 @CONNECT@;
+    }
+    limit_conn_zone $binary_remote_addr zone=per_client:1m;
+    server {
+        listen @LISTEN@;
+        limit_conn per_client 24;
+        ssl_preread on;
+        preread_timeout 5s;
+        proxy_connect_timeout 4s;
+        proxy_timeout 1h;
+        proxy_half_close on;
+        proxy_pass $target;
+    }
+}
+http {
+    access_log off;
+    server_tokens off;
+    client_body_temp_path /tmp/body;
+    proxy_temp_path /tmp/proxy;
+    fastcgi_temp_path /tmp/fastcgi;
+    uwsgi_temp_path /tmp/uwsgi;
+    scgi_temp_path /tmp/scgi;
+    client_max_body_size 140k;
+    client_body_buffer_size 144k;
+    client_body_timeout 8s;
+    client_header_timeout 8s;
+    keepalive_timeout 25s;
+    server {
+        listen 127.0.0.1:14443 ssl;
+        http2 on;
+        ssl_protocols TLSv1.3;
+        ssl_certificate /identity/chain.pem;
+        ssl_certificate_key /identity/leaf.key;
+        ssl_session_tickets off;
+        location ~ ^/apps/jarvis-island/v1/(invite|claim|sync|snapshot|action|push|link)$ {
+            if ($args) { return 400; }
+            proxy_http_version 1.1;
+            proxy_set_header Host localhost;
+            proxy_set_header Connection "";
+            proxy_set_header X-Real-IP "";
+            proxy_set_header X-Forwarded-For "";
+            proxy_read_timeout 12s;
+            proxy_pass http://127.0.0.1:8080;
+        }
+        location / { return 404; }
+    }
+}
