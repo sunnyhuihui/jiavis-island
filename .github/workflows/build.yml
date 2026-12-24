@@ -14,11 +14,33 @@ jobs:
         run: UNIVERSAL=1 bash scripts/build.sh
       - name: Build the watchOS device archive without signing
         run: make watch-archive
+      - name: Compile iPhone, Live Activity and companion watch without signing
+        run: |
+          xcodebuild -quiet -project Mobile/JarvisMobile.xcodeproj -scheme JarvisMobile \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/mobile" CODE_SIGNING_ALLOWED=NO build
+          test -f "$RUNNER_TEMP/mobile/Build/Products/Release-iphoneos/JarvisMobile.app/Watch/JarvisCompanion.app/Info.plist"
       - name: Verify application
         run: |
-          codesign --verify --deep --strict dist/jiavis-island.app
+          app="dist/Mac.noindex/Jarvis Island.app"
+          codesign --verify --deep --strict "$app"
           for binary in Contents/MacOS/jiavis-island Contents/Helpers/jiavis; do
-            lipo "dist/jiavis-island.app/$binary" -verify_arch arm64
-            lipo "dist/jiavis-island.app/$binary" -verify_arch x86_64
+            lipo "$app/$binary" -verify_arch arm64
+            lipo "$app/$binary" -verify_arch x86_64
           done
-          dist/jiavis-island.app/Contents/Helpers/jiavis --help
+          "$app/Contents/Helpers/jiavis" --help
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: Relay
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: Relay/go.mod
+          cache-dependency-path: Relay/go.sum
+      - run: go mod verify
+      - run: go test -count=1 ./...
+      - run: go vet ./...
