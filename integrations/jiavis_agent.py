@@ -15,7 +15,7 @@ class Declined(RuntimeError):
 
 
 def _helper():
-    relative = Path("jiavis-island.app/Contents/Helpers/jiavis")
+    relative = Path("Jarvis Island.app/Contents/Helpers/jiavis")
     local = Path.home() / "Applications" / relative
     return local if local.is_file() else Path("/Applications") / relative
 
