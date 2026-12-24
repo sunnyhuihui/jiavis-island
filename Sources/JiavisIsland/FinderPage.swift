@@ -103,19 +103,14 @@ struct FinderPage: View {
                             .disabled(!opts.enabled).help("仅在示例窗口内体验地址栏与新建菜单")
                     }
                     #endif
+                    Button { feature.showPermissions() } label: {
+                        Label("授权小窗",systemImage:"macwindow.on.rectangle")
+                    }.help("点开置顶小窗，或直接拖此按钮到辅助功能列表")
+                        .onDrag { FinderPermissionHelper.provider(for:Bundle.main.bundleURL) }
+                        .accessibilityIdentifier("finderPermissionWindow")
                     Button("刷新状态") { feature.refresh(inspectingSettings:true) }.buttonStyle(.plain).foregroundStyle(Color.jade)
                 }
-                permission("辅助功能","跟随访达窗口",feature.accessibility ? "已允许" : "前往设置",
-                           ok:feature.accessibility,available:opts.showsAddress,action:feature.requestAccessibility)
-                permission("自动化","在原窗口跳转",automationTitle,ok:feature.automation == noErr,
-                           available:opts.showsAddress,action:feature.requestAutomation)
-                if FinderFeature.hasExtension {
-                    permission("访达扩展","空白处显示菜单",feature.menuEnabled ? "已启用" : "管理扩展",
-                               ok:feature.menuEnabled,available:opts.enabled && opts.newFile,action:feature.manageMenu)
-                } else {
-                    Text("此预览包不含访达扩展。请开启顶部地址栏，在个人主目录内的新建菜单选择模板。")
-                        .font(.callout).foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
-                }
+                FinderPermissionRows(feature:feature)
             }
             if !feature.addressNote.isEmpty {
                 Text(feature.addressNote).font(.callout).foregroundStyle(Color.amber).fixedSize(horizontal:false,vertical:true)
@@ -157,19 +152,46 @@ struct FinderPage: View {
         }
     }
 
+    private func move(_ index: Int, _ step: Int) {
+        feature.change { value in
+            guard value.templates.indices.contains(index+step) else { return }
+            value.templates.swapAt(index,index+step)
+        }
+    }
+
+    private func section<Content: View>(@ViewBuilder _ body: () -> Content) -> some View {
+        VStack(alignment:.leading,spacing:11,content:body)
+            .frame(maxWidth:.infinity,alignment:.leading).padding(15)
+            .background(FinderFeature.isLab ? Color(nsColor:.controlBackgroundColor) : Color.surface,in:RoundedRectangle(cornerRadius:14))
+            .overlay(RoundedRectangle(cornerRadius:14).stroke(Color.line,lineWidth:0.65))
+    }
+}
+
+private struct FinderPermissionRows: View {
+    @ObservedObject var feature: FinderFeature
+    var body: some View {
+        let opts = feature.options
+        return VStack(alignment:.leading,spacing:10) {
+            permission("辅助功能","跟随访达窗口",feature.accessibility ? "已允许" : "前往设置",
+                       ok:feature.accessibility,available:opts.showsAddress,action:feature.requestAccessibility)
+            permission("自动化","在原窗口跳转",automationTitle,ok:feature.automation == noErr,
+                       available:opts.showsAddress,action:feature.requestAutomation)
+            if FinderFeature.hasExtension {
+                permission("访达扩展","空白处显示菜单",feature.menuEnabled ? "已启用" : "管理扩展",
+                           ok:feature.menuEnabled,available:opts.enabled && opts.newFile,action:feature.manageMenu)
+            } else {
+                Text("当前签名未启用访达扩展，可在顶部地址栏点「＋」新建文件。")
+                    .font(.callout).foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
+            }
+        }
+    }
+
     private var automationTitle: String {
         switch feature.automation {
         case 0: return "已允许"
         case -1743: return "前往设置"
         case -1744: return "请求授权"
         default: return "检查权限"
-        }
-    }
-
-    private func move(_ index: Int, _ step: Int) {
-        feature.change { value in
-            guard value.templates.indices.contains(index+step) else { return }
-            value.templates.swapAt(index,index+step)
         }
     }
 
@@ -185,11 +207,88 @@ struct FinderPage: View {
             else { Button(button,action:action).disabled(!available) }
         }.frame(minHeight:21)
     }
-    private func section<Content: View>(@ViewBuilder _ body: () -> Content) -> some View {
-        VStack(alignment:.leading,spacing:11,content:body)
-            .frame(maxWidth:.infinity,alignment:.leading).padding(15)
-            .background(FinderFeature.isLab ? Color(nsColor:.controlBackgroundColor) : Color.surface,in:RoundedRectangle(cornerRadius:14))
-            .overlay(RoundedRectangle(cornerRadius:14).stroke(Color.line,lineWidth:0.65))
+}
+
+final class FinderPermissionPanel: NSPanel {
+    init() {
+        super.init(contentRect:NSRect(x:0,y:0,width:384,height:240),
+                   styleMask:[.titled,.closable,.utilityWindow],backing:.buffered,defer:false)
+        title = "访达+ · 授权助手"
+        isReleasedWhenClosed = false
+        isFloatingPanel = true
+        level = .floating
+        hidesOnDeactivate = false
+        isMovableByWindowBackground = true
+        collectionBehavior = [.moveToActiveSpace,.fullScreenAuxiliary]
+        setFrameAutosaveName("Jarvis Finder Permissions")
+    }
+
+    func show(for feature: FinderFeature) {
+        if !(contentView is NSHostingView<FinderPermissionHelper>) {
+            let host = NSHostingView(rootView:FinderPermissionHelper(feature:feature))
+            contentView = host
+            setContentSize(host.fittingSize)
+            if !setFrameUsingName("Jarvis Finder Permissions") { center() }
+        }
+        feature.refresh(inspectingSettings:true)
+        makeKeyAndOrderFront(nil)
+    }
+
+    override func close() {
+        super.close()
+        contentView = nil
+    }
+}
+
+struct FinderPermissionHelper: View {
+    @ObservedObject var feature: FinderFeature
+    private var icon: NSImage {
+        #if DEBUG
+        if Bundle.main.bundleURL.pathExtension != "app",
+           let image = NSImage(contentsOf:Artwork.resources.deletingLastPathComponent().appendingPathComponent("Mobile/Phone/Assets.xcassets/AppIcon.appiconset/JarvisWatch.png")) {
+            return image
+        }
+        #endif
+        return NSWorkspace.shared.icon(forFile:Bundle.main.bundlePath)
+    }
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:13) {
+            HStack(spacing:12) {
+                Image(nsImage:icon)
+                    .resizable().frame(width:52,height:52)
+                VStack(alignment:.leading,spacing:4) {
+                    Label("拖动 Jarvis Island",systemImage:"hand.draw").font(.headline)
+                    Text("拖到「辅助功能」列表，再打开开关。")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName:"arrow.up.right").foregroundStyle(.secondary)
+            }.padding(10)
+                .background(.quaternary.opacity(0.55),in:RoundedRectangle(cornerRadius:12))
+                .overlay(RoundedRectangle(cornerRadius:12).stroke(.secondary.opacity(0.4),
+                    style:StrokeStyle(lineWidth:1,dash:[4,4])))
+                .contentShape(Rectangle())
+                .onDrag { Self.provider(for:Bundle.main.bundleURL) }
+                .accessibilityIdentifier("dragApplication")
+            FinderPermissionRows(feature:feature)
+            Divider()
+            HStack {
+                Button("辅助功能设置",action:feature.requestAccessibility)
+                Button("定位应用") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
+                Spacer()
+                Button("刷新状态") { feature.refresh(inspectingSettings:true) }
+            }
+        }.padding(16).frame(width:394).fixedSize(horizontal:false,vertical:true)
+            .onReceive(NotificationCenter.default.publisher(for:NSWindow.didBecomeKeyNotification)) { note in
+                if note.object is FinderPermissionPanel { feature.refresh(inspectingSettings:true) }
+            }
+    }
+
+    static func provider(for app: URL) -> NSItemProvider {
+        let provider = NSItemProvider(object:app as NSURL)
+        provider.suggestedName = app.lastPathComponent
+        return provider
     }
 }
 

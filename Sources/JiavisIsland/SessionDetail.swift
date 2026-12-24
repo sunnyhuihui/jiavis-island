@@ -7,7 +7,7 @@ struct SessionDetail: View {
     @State private var follow = true
     @State private var seeHistory = false
     private var messages: [SessionStep] {
-        let all = model.transcript + (model.ephemeral[item.id] ?? [])
+        let all = model.runs.rows(item.id,fallback:model.transcript + (model.ephemeral[item.id] ?? []))
         return model.showTools ? all : all.filter { $0.kind != .tool && $0.kind != .result }
     }
     private var requests: [AgentRequest] { model.pending.filter { $0.session.id == item.id } }
@@ -64,7 +64,14 @@ struct SessionDetail: View {
                     }.font(.system(size:12)).padding(.horizontal,26).padding(.top,12)
                 }
                 timeline
-                if item.isLive, DesktopTurn.bundle(item) != nil {
+                if model.runs.owns(item.id) && !model.runs.supportsSteering(item.id) {
+                    HStack {
+                        Label("由 iPhone 发起 · " + item.detail,systemImage:"waveform").foregroundStyle(Color.muted)
+                        Spacer()
+                        Button("停止任务") { model.runs.send(.interrupt,item:item) { result in model.report(result.message) } }
+                            .foregroundStyle(Color.coral)
+                    }.font(.system(size:12)).padding(.horizontal,26).padding(.bottom,15)
+                } else if item.isLive && (model.runs.owns(item.id) || DesktopTurn.bundle(item) != nil) {
                     TurnComposer(item:item,model:model,relay:model.relay).id(item.id)
                 }
             }
@@ -122,7 +129,10 @@ struct SessionDetail: View {
                     Label(model.showTools ? "隐藏工具" : "显示工具",systemImage:"terminal")
                         .foregroundStyle(model.showTools ? Color.jade : Color.muted)
                 }.buttonStyle(.plain).help("仅影响当前打开的会话")
-                Text("·  \(messages.count) 条")
+                if item.isLive {
+                    Label(model.runs.owns(item.id) ? "实时输出" : "跟随客户端",systemImage:"waveform")
+                        .foregroundStyle(Color.jade)
+                } else { Text("·  \(messages.count) 条") }
                 Spacer()
                 Button {
                     follow.toggle()

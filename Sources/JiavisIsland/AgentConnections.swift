@@ -71,7 +71,7 @@ struct AgentConnections: View {
                         sourceRow(source)
                     }
                 }
-                caption("只读最近 24 小时的会话。更换目录立即生效。关闭日志读取后，已单独安装的 Hook 仍可上报事件。")
+                caption("只读近 24 小时的会话。反重力包含 App、IDE 和 agy，和 Gemini CLI 分开。已安装的 Hook 独立上报。")
             } else if mode == 1 {
                 replies
                 card {
@@ -88,7 +88,7 @@ struct AgentConnections: View {
                         }.frame(height:25).help("~/" + client.file)
                     }
                 }
-                caption("接入前备份已有配置，重启客户端后生效。Codex 还需在 /hooks 中审阅。已配置表示写入成功，请用实际任务确认事件。")
+                caption("WorkBuddy 和 CodeBuddy 分别接入。先备份配置，重启客户端后生效。Codex 需在 /hooks 中审阅。已配置不代表已收到事件。")
             } else if mode == 2 {
                 adapters
             } else {
@@ -203,7 +203,8 @@ struct AgentConnections: View {
     }
 
     private func sourceRow(_ source: LocalAgent) -> some View {
-        let directory = prefs.sources.directory(source,home:prefs.home)
+        let directories = prefs.sources.directories(source,home:prefs.home)
+        let directory = directories.first(where:{ FileManager.default.isReadableFile(atPath:$0.path) }) ?? directories[0]
         let count = model.sessions.filter { $0.provider == source.title && $0.origin != "Hook" && $0.origin != "脚本" }.count
         let enabled = !prefs.sources.disabled.contains(source)
         let exists = FileManager.default.isReadableFile(atPath:directory.path)
@@ -212,12 +213,12 @@ struct AgentConnections: View {
             ProviderLogo(book:model.artwork,provider:source.title,size:30)
             VStack(alignment:.leading,spacing:4) {
                 HStack(spacing:7) {
-                    Text(source.title).fontWeight(.semibold)
+                    Text(source == .antigravity ? "Antigravity · 反重力" : source.title).fontWeight(.semibold)
                     Text(status).font(.system(size:11)).foregroundStyle(enabled && count > 0 ? Color.jade : Color.muted)
                 }
-                Text((directory.path as NSString).abbreviatingWithTildeInPath)
+                Text(directories.count > 1 ? "App · IDE · agy 命令行" : (directory.path as NSString).abbreviatingWithTildeInPath)
                     .font(.system(size:11)).lineLimit(1).truncationMode(.middle).foregroundStyle(Color.muted)
-                    .help(directory.path)
+                    .help(directories.map(\.path).joined(separator:"\n"))
             }
             Spacer(minLength:4)
             if prefs.sources.folders[source.rawValue] != nil {

@@ -5,11 +5,12 @@ import IslandCore
 @MainActor
 final class SoftwareUpdate: ObservableObject {
     enum Phase: Equatable {
-        case idle, checking, current, downloading, ready(URL), opening, failed(String)
+        case idle, checking, current, sameSignatureRequired, downloading, ready(URL), opening, failed(String)
     }
 
     let version: String
     private let defaults: UserDefaults
+    let keepsFinderSignature: Bool
     private let latest: (String) async throws -> IslandRelease?
     private let download: (IslandRelease) async throws -> URL
     private var task: Task<Void, Never>?
@@ -28,9 +29,11 @@ final class SoftwareUpdate: ObservableObject {
     }
 
     init(version: String, defaults: UserDefaults = .standard,
+         keepsFinderSignature: Bool = FinderFeature.hasExtension,
          latest: @escaping (String) async throws -> IslandRelease? = GitHubUpdates.latest,
          download: @escaping (IslandRelease) async throws -> URL = GitHubUpdates.download) {
         self.version = version
+        self.keepsFinderSignature = keepsFinderSignature
         self.defaults = defaults
         self.latest = latest
         self.download = download
@@ -59,6 +62,12 @@ final class SoftwareUpdate: ObservableObject {
                 try Task.checkCancellation()
                 guard let newer else { finish(.current); return }
                 release = newer
+                // An ad-hoc preview lacks the signed Finder App Group.
+                if keepsFinderSignature {
+                    finish(.sameSignatureRequired)
+                    if !manual { show(false) }
+                    return
+                }
                 phase = .downloading
                 if !manual { show(false) }
                 let file = try await download(newer)
@@ -101,6 +110,7 @@ final class SoftwareUpdate: ObservableObject {
         case .idle: return "当前版本 " + version
         case .checking: return "正在检查 GitHub Releases…"
         case .current: return "GitHub 暂无更高版本 · 当前 " + version
+        case .sameSignatureRequired: return "当前应用带访达扩展。请从发布页下载源码，用原团队签名更新，以保留右键菜单和授权。"
         case .downloading: return "正在下载安装包并校验…"
         case .ready: return "安装包已就绪 · SHA-256 校验通过"
         case .opening: return "正在重新校验安装包…"
@@ -118,7 +128,9 @@ struct UpdateSettings: View {
                 Spacer()
                 Toggle("启动时自动检查更新", isOn: $updates.automatic).labelsHidden()
             }
-            Text("只检查 GitHub Releases 中已发布的版本。发现新版会显示说明并下载 Mac 安装包，由你决定何时安装。")
+            Text(updates.keepsFinderSignature
+                 ? "与 GitHub 使用相同版本号。发现新版会显示说明，请用原签名更新以保留访达扩展。"
+                 : "只检查 GitHub Releases 中已发布的版本。发现新版会显示说明并下载 Mac 安装包，由你决定何时安装。")
                 .font(.system(size: 12)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("检查更新…") { updates.check() }
@@ -181,12 +193,15 @@ struct UpdatePanel: View {
                 }.frame(height: 180)
                     .background(Color.surface, in: RoundedRectangle(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.line))
-                Text("打开镜像后，请先从菜单栏退出旧版，再将应用拖回原安装位置替换。")
+                Text(updates.keepsFinderSignature ? "在新版源码根目录执行 SIGNING_IDENTITY=\"Apple Development\" make install。"
+                     : "打开镜像后，请先从菜单栏退出旧版，再将应用拖回原安装位置替换。")
                     .font(.system(size: 12)).foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
             }
             status
             HStack {
                 Spacer()
+                Button("隐私与安全性") { FinderFeature.privacy() }
+                    .help("如系统拦截已核验的安装包，可在此查看详情")
                 Button(updates.release == nil ? "关闭" : "稍后") { updates.close() }
                     .keyboardShortcut(.cancelAction)
                 switch updates.phase {

@@ -18,6 +18,7 @@ final class IslandPanel {
     init(_ model: IslandModel) {
         self.model = model
         panel = WorkbenchWindow(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        model.style(panel)
         panel.title = "jiavis-island · 刘海工作台"
         panel.hasShadow = true
         panel.backgroundColor = .clear
@@ -41,7 +42,6 @@ final class IslandPanel {
         sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
             object: nil, queue: .main) { [weak self] _ in self?.position(); self?.model.refresh() }
         position()
-        panel.orderFrontRegardless()
     }
 
     private var screen: NSScreen? {
@@ -51,7 +51,13 @@ final class IslandPanel {
     }
 
     private func position() {
+        if model.hidePanel {
+            hoverTask?.cancel()
+            if panel.isVisible { panel.orderOut(nil) }
+            return
+        }
         guard let screen else { return }
+        defer { if !panel.isVisible { panel.orderFrontRegardless() } }
         let left = screen.auxiliaryTopLeftArea?.maxX ?? screen.frame.midX
         let right = screen.auxiliaryTopRightArea?.minX ?? screen.frame.midX
         let notch = max(0, right - left)
@@ -96,7 +102,7 @@ final class IslandPanel {
         if inside {
             guard model.hover, model.toast == nil, !model.expanded else { return }
             let task = DispatchWorkItem { [weak self] in
-                guard let self, self.panel.frame.contains(NSEvent.mouseLocation), !self.model.expanded else { return }
+                guard let self, self.panel.isVisible, self.panel.frame.contains(NSEvent.mouseLocation), !self.model.expanded else { return }
                 let side = NSEvent.mouseLocation.x > self.panel.frame.midX + self.model.cutout / 2
                 self.expand(side ? .shelf : .activity, locked: false)
             }

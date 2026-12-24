@@ -16,7 +16,7 @@ struct ApplicationCatalog {
                                             options:[.skipsHiddenFiles,.skipsPackageDescendants]) else { continue }
             for case let url as URL in files {
                 if files.level >= 3 { files.skipDescendants() }
-                guard url.pathExtension.lowercased() == "app", url.lastPathComponent != "jiavis-island.app",
+                guard url.pathExtension.lowercased() == "app", !["jiavis-island.app", "Jarvis Island.app"].contains(url.lastPathComponent),
                       let target = try? LinkTarget(file:url), target.kind == .application else { continue }
                 found.append(target)
             }

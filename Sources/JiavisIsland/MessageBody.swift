@@ -97,14 +97,14 @@ struct InlinePicture: View {
         case file(URL)
         case bytes(Data)
 
-        // Local image uploads are stored under these two otherwise hidden directories.
+        // Local image uploads are stored under these otherwise hidden directories.
         static func mayPreview(_ url: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
             guard url.isFileURL, (url.host ?? "").isEmpty, !url.path.hasPrefix("/Volumes/"),
                   !url.path.hasPrefix("/net/"), !url.path.hasPrefix("/Network/"),
                   MessageDocument.imageExtensions.contains(url.pathExtension.lowercased()) else { return false }
             let path = url.standardizedFileURL.path
             if !url.pathComponents.contains(where:{ $0.hasPrefix(".") }) { return true }
-            for folder in [".codex/attachments",".codex/generated_images"] {
+            for folder in [".codex/attachments",".codex/generated_images",".workbuddy/clipboard-images",".workbuddy/blobs"] {
                 let root = home.appendingPathComponent(folder).path + "/"
                 guard path.hasPrefix(root) else { continue }
                 return !path.dropFirst(root.count).split(separator:"/").contains(where:{ $0.hasPrefix(".") })

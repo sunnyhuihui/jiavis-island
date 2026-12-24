@@ -15,14 +15,18 @@ struct AppearancePage: View {
                                startPoint:.topLeading,endPoint:.bottomTrailing)
                 VStack(spacing:13) {
                     HStack(spacing:0) {
-                        CrownFaces(model:model,preview:true).frame(width:64)
+                        Group {
+                            if model.showFaces { CrownFaces(model:model,preview:true) }
+                            else { Color.clear }
+                        }.frame(width:64)
                         Spacer()
                         Circle().fill(Color(white:0.12)).frame(width:8,height:8)
                         Spacer()
                         Image(systemName:"tray.fill").foregroundStyle(.white.opacity(0.8)).frame(width:64)
                     }.padding(.horizontal,24).frame(width:286,height:44).background(.black,in:IslandShape(radius:17))
                     Text("Jarvis 01").font(.system(size:15,weight:.semibold,design:.rounded))
-                    Text(model.mascotStyle == .providers ? "优先显示正在工作的 Agent，空闲时显示 Jarvis" : "工作时眨眼，待确认时轻跳，空闲时闭眼").font(.system(size:12)).foregroundStyle(Color.muted)
+                    Text(!model.showFaces ? (model.crownVisibility == .hidden ? "隐藏头像，仍显示任务数量和暂存区" : "有进行中或待确认的任务时显示头像") :
+                         model.mascotStyle == .providers ? "优先显示正在工作的 Agent，空闲时显示 Jarvis" : "工作时眨眼，待确认时轻跳，空闲时闭眼").font(.system(size:12)).foregroundStyle(Color.muted)
                 }
             }.frame(height:117).clipShape(RoundedRectangle(cornerRadius:16))
             VStack(alignment:.leading,spacing:13) {
@@ -32,6 +36,22 @@ struct AppearancePage: View {
                     Picker("外观模式",selection:$model.theme) {
                         ForEach(IslandTheme.allCases,id:\.self) { Text($0.rawValue).tag($0) }
                     }.labelsHidden().pickerStyle(.segmented).frame(width:233).controlSize(.regular)
+                }
+                HStack {
+                    Label("显示头像",systemImage:"eye")
+                    Spacer()
+                    Picker("显示头像",selection:$model.crownVisibility) {
+                        ForEach(CrownVisibility.allCases,id:\.self) { Text($0.title).tag($0) }
+                    }.labelsHidden().pickerStyle(.segmented).frame(width:254).controlSize(.regular)
+                }
+                HStack {
+                    VStack(alignment:.leading,spacing:3) {
+                        Label("空闲时隐藏灵动岛",systemImage:"rectangle.dashed")
+                        Text("开始工作或有提醒时自动出现，随时可从菜单栏打开。")
+                            .font(.caption).foregroundStyle(Color.muted)
+                    }
+                    Spacer()
+                    Toggle("空闲时隐藏灵动岛",isOn:$model.hideIdleIsland).labelsHidden()
                 }
                 HStack {
                     Label("刘海头像",systemImage:"person.2")

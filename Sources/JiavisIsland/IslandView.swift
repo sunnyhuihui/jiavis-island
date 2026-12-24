@@ -144,8 +144,12 @@ struct IslandView: View {
                         }
                     } else {
                         let active = model.working + model.waiting
-                        CrownFaces(model:model).environment(\.colorScheme,scheme)
-                            .padding(.leading,active > 0 ? 4 : 0)
+                        if model.showFaces {
+                            CrownFaces(model:model).environment(\.colorScheme,scheme)
+                                .padding(.leading,active > 0 ? 4 : 0)
+                        } else if active == 0 {
+                            Color.clear.frame(width:16,height:16)
+                        }
                         if active > 0 {
                             let n = model.waiting > 0 ? model.waiting : active
                             Text(n > 99 ? "99+" : String(n))
@@ -166,14 +170,18 @@ struct IslandView: View {
                     IconButton(model.locked ? "pin.fill" : "pin", model.locked ? "取消固定" : "固定面板",
                                selected: model.locked) { model.locked.toggle() }
                     Button { model.openSettings() } label: {
-                        Mascot(book:model.artwork,size:min(model.top-1,27),
-                               active:model.animate && (model.working > 0 || model.waiting > 0),
-                               expression:model.waiting > 0 ? .wait : .work)
-                            .environment(\.colorScheme,scheme)
-                            .overlay(alignment:.bottomTrailing) {
-                                Image(systemName:"gearshape.fill").font(.system(size:8)).foregroundStyle(.white)
-                                    .padding(1).background(.black,in:Circle()).offset(x:3,y:1)
-                            }.contentShape(Rectangle())
+                        if model.showFaces {
+                            Mascot(book:model.artwork,size:min(model.top-1,27),
+                                   active:model.animate && (model.working > 0 || model.waiting > 0),
+                                   expression:model.waiting > 0 ? .wait : .work)
+                                .environment(\.colorScheme,scheme)
+                                .overlay(alignment:.bottomTrailing) {
+                                    Image(systemName:"gearshape.fill").font(.system(size:8)).foregroundStyle(.white)
+                                        .padding(1).background(.black,in:Circle()).offset(x:3,y:1)
+                                }.contentShape(Rectangle())
+                        } else {
+                            Image(systemName:"gearshape").frame(width:25,height:24).contentShape(Rectangle())
+                        }
                     }.buttonStyle(.plain).help("设置").accessibilityLabel("设置")
                     IconButton("chevron.up", "收起") { model.close() }
                 }.frame(maxWidth: .infinity)

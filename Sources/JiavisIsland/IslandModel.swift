@@ -10,9 +10,32 @@ final class IslandModel: ObservableObject {
     let preview = QuickPreview()
     let relay = TurnRelay()
     lazy var watch = WatchHub(self)
+    lazy var phone = PhoneHub(self,defaults:defaults)
+    lazy var runs = PhoneRuns(self)
+    var followPhone: ((String?,@escaping ([SessionStep]) -> Void) -> Void)?
+    var mobileSteps: (String,@escaping ([SessionStep]) -> Void) -> Void = { _,done in done([]) }
     let artwork: Artwork
+    // Only Island windows follow the skin. Finder inherits macOS.
+    private let themedWindows = NSHashTable<NSWindow>.weakObjects()
+    func style(_ window: NSWindow) {
+        themedWindows.add(window)
+        window.appearance = theme.appearance
+    }
     @Published var theme: IslandTheme {
-        didSet { defaults.set(theme.rawValue, forKey:"theme"); NSApp.appearance = theme.appearance }
+        didSet {
+            defaults.set(theme.rawValue,forKey:"theme")
+            for window in themedWindows.allObjects { window.appearance = theme.appearance }
+        }
+    }
+    @Published var crownVisibility: CrownVisibility {
+        didSet { defaults.set(crownVisibility.rawValue,forKey:"crownVisibility"); resize() }
+    }
+    @Published var hideIdleIsland: Bool {
+        didSet { defaults.set(hideIdleIsland,forKey:"hideIdleIsland"); resize() }
+    }
+    var showFaces: Bool { crownVisibility.shows(active:activity.contains(where:\.isLive)) }
+    var hidePanel: Bool {
+        hideIdleIsland && !expanded && toast == nil && introduction == nil && !activity.contains(where:\.isLive)
     }
     @Published var mascotStyle: MascotStyle { didSet { defaults.set(mascotStyle.rawValue,forKey:"mascotStyle") } }
     @Published var animate: Bool { didSet { defaults.set(animate,forKey:"animate") } }
@@ -49,7 +72,11 @@ final class IslandModel: ObservableObject {
     @Published var hasEarlier = false
     @Published var showTools = false
     @Published var reading = false
-    @Published var pending: [AgentRequest] = []
+    @Published var pending: [AgentRequest] = [] {
+        didSet {
+            if oldValue.isEmpty != pending.isEmpty && (hideIdleIsland || crownVisibility == .active) { resize() }
+        }
+    }
     @Published var interactive: Bool {
         didSet {
             defaults.set(interactive,forKey:"interactive")
@@ -70,7 +97,12 @@ final class IslandModel: ObservableObject {
     var ephemeral: [String:[SessionStep]] = [:]
     var detailGeneration = 0
     private var lastPruned = Date()
-    @Published var sessions: [AgentSession] = []
+    @Published var sessions: [AgentSession] = [] {
+        didSet {
+            if (hideIdleIsland || crownVisibility == .active) &&
+                oldValue.contains(where:\.isLive) != sessions.contains(where:\.isLive) { resize() }
+        }
+    }
     @Published var shelf: [ShelfItem]
     @Published var toast: AgentSession?
     @Published var error: String?
@@ -85,6 +117,7 @@ final class IslandModel: ObservableObject {
                 handoffAll()
                 closeDetail()
                 ephemeral.removeAll()
+                runs.stopAll()
                 relay.clear()
             }
         }
@@ -106,6 +139,8 @@ final class IslandModel: ObservableObject {
         self.library = library
         artwork = Artwork(root:library.root)
         theme = defaults.string(forKey:"theme").flatMap(IslandTheme.init(rawValue:)) ?? .system
+        crownVisibility = defaults.string(forKey:"crownVisibility").flatMap(CrownVisibility.init(rawValue:)) ?? .always
+        hideIdleIsland = defaults.bool(forKey:"hideIdleIsland")
         mascotStyle = defaults.string(forKey:"mascotStyle").flatMap(MascotStyle.init(rawValue:)) ?? .duo
         animate = defaults.object(forKey:"animate") as? Bool ?? true
         self.defaults = defaults
@@ -123,9 +158,11 @@ final class IslandModel: ObservableObject {
         hideIdle = defaults.bool(forKey: "hideIdle")
         systemAlerts = defaults.bool(forKey: "systemAlerts")
         screenChoice = defaults.string(forKey: "screen") ?? "auto"
+        preview.styleWindow = { [weak self] in self?.style($0) }
     }
 
     var activity: [AgentSession] {
+        let sessions = runs.overlay(self.sessions)
         guard !pending.isEmpty else { return sessions }
         var ids = Set<String>()
         var priority = [AgentSession]()
@@ -152,10 +189,11 @@ final class IslandModel: ObservableObject {
             .max(by: { $0.quota[0].sampledAt < $1.quota[0].sampledAt })?.quota ?? []
     }
 
-    var width: CGFloat { expanded && selected != nil ? 548 : expanded || toast != nil || introduction != nil ? 476 : cutout + 172 }
+    var width: CGFloat { expanded && selected != nil ? 548 : expanded || toast != nil || introduction != nil ? 476 : cutout + (showFaces ? 172 : 116) }
     var height: CGFloat { expanded ? min(availableHeight,top + (selected == nil ? 370 : 593)) : (toast == nil && introduction == nil ? top : top + 58) }
 
     func update(_ values: [AgentSession], notices: [AgentSession]) {
+        runs.reconcile(values)
         if values != sessions {
             let previous = sessions
             sessions = values
@@ -183,7 +221,7 @@ final class IslandModel: ObservableObject {
             if current != trusted { trusted = current }
         }
         notify(notices.filter { item in
-            if pending.contains(where:{ $0.session.id == item.id }) { return false }
+            if pending.contains(where:{ $0.session.id == item.id }) || runs.isLocal(item.id) { return false }
             guard item.state == .waiting, item.detail != "需要你回答",
                   let grant = trusted[item.id], grant.matches(item) else { return true }
             // A log entry can beat the Hook to the main queue. Explicit questions
@@ -247,11 +285,11 @@ final class IslandModel: ObservableObject {
             close()
             return
         }
-        if item.provider == "WorkBuddy",
-           let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.tencent.workbuddy.mac") {
-            NSWorkspace.shared.openApplication(at:app,configuration:.init()) { [weak self] _, error in
-                if error != nil { self?.report("无法打开 WorkBuddy") }
-                else { self?.close() }
+        let google = item.origin == "Antigravity IDE" ? "com.google.antigravity-ide" : "com.google.antigravity"
+        if ["WorkBuddy","Antigravity"].contains(item.provider),
+           let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier:item.provider == "WorkBuddy" ? "com.tencent.workbuddy.mac" : google) {
+            NSWorkspace.shared.openApplication(at:app,configuration:.init()) { [weak self] target, error in
+                self?.finishAgentJump(item.provider,opened:target != nil && error == nil)
             }
             return
         }
@@ -261,6 +299,15 @@ final class IslandModel: ObservableObject {
               values.isDirectory == true, values.isPackage != true, NSWorkspace.shared.open(url)
         else { report("没有可打开的项目目录"); return }
         close()
+    }
+
+    // Launch Services calls back on its private queue. Both publishing an
+    // error and collapsing the AppKit panel belong on the main queue.
+    func finishAgentJump(_ provider: String, opened: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            if opened { self?.close() }
+            else { self?.report("无法打开 " + provider) }
+        }
     }
 
     func report(_ text: String) {

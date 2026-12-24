@@ -14,6 +14,8 @@ final class FinderFeature: ObservableObject {
     @Published private(set) var canSave = true
     private let file: URL
     private let address = FinderFollower()
+    private lazy var helper = FinderPermissionPanel()
+    func showPermissions() { helper.show(for:self) }
     var openSettings: () -> Void {
         get { address.openSettings }
         set { address.openSettings = newValue }
@@ -136,16 +138,16 @@ final class FinderFeature: ObservableObject {
         if options.showsAddress || inspectingSettings { automationStatus(ask:false) }
     }
 
-    func requestAccessibility() {
-        if !AXIsProcessTrusted() {
-            // Request only in direct response to the settings button.
-            let prompt = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-            _ = AXIsProcessTrustedWithOptions([prompt:true] as CFDictionary)
+    static func privacy(_ item: String? = nil) {
+        let dest = "x-apple.systempreferences:com.apple.preference.security" + (item.map { "?" + $0 } ?? "")
+        if !NSWorkspace.shared.open(URL(string:dest)!) {
+            NSWorkspace.shared.open(URL(fileURLWithPath:"/System/Applications/System Settings.app"))
         }
     }
+    func requestAccessibility() { Self.privacy("Privacy_Accessibility") }
     func requestAutomation() {
         if automation == -1743 {
-            NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!)
+            Self.privacy("Privacy_Automation")
         } else { automationStatus(ask:true) }
     }
     func manageMenu() { FIFinderSyncController.showExtensionManagementInterface() }

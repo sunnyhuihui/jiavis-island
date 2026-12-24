@@ -10,6 +10,10 @@ enum Preview {
         defer { try? FileManager.default.removeItem(at: temp) }
         try LocalData.ensure(destination)
         let library = Library(root: temp, defaults: Launcher.defaults())
+        let finder = FinderFeature(root:temp)
+        try save(FinderPermissionHelper(feature:finder).background(Color(nsColor:.windowBackgroundColor)),
+                 to:destination.appendingPathComponent("authorization.png"),scheme:.light)
+        finder.stop()
         let launcher = Launcher(library: library)
         launcher.side = 69
         launcher.optionActions = OptionAction.map(Set(launcher.bindings.keys),direct:true,windows:true)

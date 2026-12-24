@@ -161,6 +161,30 @@ extension SelfCheck {
         try LocalData.ensure(root)
         let model = IslandModel(library:Library(root:root),defaults:defaults)
         checkAnimation()
+        precondition(model.showFaces && !model.hidePanel)
+        model.crownVisibility = .active
+        model.hideIdleIsland = true
+        let restarted = IslandModel(library:model.library,defaults:defaults)
+        precondition(restarted.hidePanel && !restarted.showFaces)
+        var resizes = 0
+        restarted.resize = { resizes += 1 }
+        let job = AgentSession(id:"test",provider:"Codex",project:"Example",detail:"",state:.working,updatedAt:Date())
+        restarted.sessions = [job]
+        precondition(restarted.showFaces && !restarted.hidePanel && resizes == 1)
+        restarted.crownVisibility = .hidden
+        precondition(!restarted.showFaces && restarted.working == 1 && !restarted.hidePanel)
+        restarted.sessions[0].state = .waiting
+        precondition(restarted.waiting == 1 && !restarted.hidePanel)
+        restarted.sessions[0].state = .completed
+        precondition(restarted.hidePanel)
+        restarted.toast = job
+        precondition(!restarted.hidePanel)
+        restarted.toast = nil
+        restarted.expanded = true
+        precondition(!restarted.hidePanel)
+        model.crownVisibility = .always
+        model.hideIdleIsland = false
+        print("✓ 刘海头像、空闲隐藏、重启恢复、提醒与待确认")
         checkTurnControls(model)
         let sample = root.appendingPathComponent("avatar-sample.png")
         let picture = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:800,pixelsHigh:400,bitsPerSample:8,

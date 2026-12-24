@@ -25,7 +25,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        NSApp.appearance = model.theme.appearance
         if let id = Bundle.main.bundleIdentifier, NSRunningApplication.runningApplications(withBundleIdentifier: id)
             .contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
             NSApp.terminate(nil)
@@ -63,6 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             self?.activity.configure(sources)
         }
         model.inspect = { [weak self] id,limit,tools,receive in self?.activity.inspect(id,limit:limit,includeTools:tools,receive:receive) }
+        model.followPhone = { [weak self] id,done in self?.activity.follow(id,receive:done) }
+        model.mobileSteps = { [weak self] id,done in self?.activity.mobileSteps(id,receive:done) }
         let server = PromptServer(root:model.library.root,helper:preferences.installer.executable,
             received:{ [weak model] in model?.accept($0) },finished:{ [weak model] in model?.finish($0) })
         replies = server
@@ -71,9 +72,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.canSaveRule = { [weak self] in self?.preferences.canAddRule == true }
         model.saveRule = { [weak self] rule in self?.preferences.remember(rule) }
         model.channelAvailable = server.start()
+        model.phone.restore()
         activity.start()
         if model.library.hasLoadError { showError(ShortcutError.corruptData) }
         if keys.issue != nil { settings() } else { model.introduce(keys.summary) }
+        if CommandLine.arguments.contains("--phone-settings") {
+            preferences.show(phone:true)
+        }
         if CommandLine.arguments.contains("--finder-settings") { preferences.show(finderPage:true) }
         preferences.updates.checkAtLaunch()
     }
@@ -86,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             return
         }
         let launcher = Launcher(library: model.library, artwork: model.artwork)
+        launcher.styleWindow = { [weak model] in model?.style($0) }
         self.launcher = launcher
         keys.toggle = { [weak self] in self?.toggleLauncher() }
         keys.preview = { [weak self, weak launcher] in
@@ -180,6 +186,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationWillTerminate(_ notification: Notification) {
         preferences?.updates.cancel()
         preferences?.finder.stop()
+        model.phone.prepareForQuit()
+        model.runs.stopAll()
         model.watch.disconnect()
         replies?.stop()
         activity?.stop()
