@@ -2,7 +2,7 @@
 
 **建议先让同事用 TestFlight 试 Apple Watch 版，Mac 完整版走 GitHub 与 Developer ID 公证。** 两端验证过送达、回执和隐私后再提交手表正式版。Mac App Store 单独评估沙盒版本。两条路径可并行，发布时分别标版本、能力与安装要求。
 
-[0.7.1 GitHub 预览版](https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.7.1) 提供 [Mac 试用安装包](../README.md#安装) 和 [Watch 开发版源码](watch.md)。Mac 包为临时签名，尚未公证，Gatekeeper 可能阻止启动。目前没有 TestFlight 或 App Store 版本。
+[0.9.2 GitHub 预览版](https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.9.2) 提供 [Mac 试用安装包](../README.md#安装) 和全套源码。优先构建 [iPhone、实时活动与随行 Watch](mobile.md)。下文涉及独立 Watch、CloudKit 的步骤仅适用于原有独立项目。手机方案采用自托管中继和 WatchConnectivity，后台推送需另配 APNs。
 
 `make release` 默认生成本地签名的 Mac 包。`make watch-archive` 生成未签名归档供检查。两条命令都不会注册标识、联系测试员或向 Apple 上传构建。
 

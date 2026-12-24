@@ -1,15 +1,16 @@
 # 验收与发布
 
-[0.7.2 预览版](https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.7.2) · [Mac 安装步骤](../README.md#安装) · [手表安装与限制](watch.md)
+[0.9.2 预览版](https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.9.2) · [Mac 安装步骤](../README.md#安装) · [手表安装与限制](mobile.md)
 
 Mac 最低部署目标为 macOS 13，构建时使用 macOS 14 SDK 或更高版本。源码可独立构建，构建脚本默认不上传产物。Mac 版可自动检查并下载更新，由用户完成安装。
 
-## 0.7.2 主要变化
+## 0.9.2 主要变化
 
-- 访达+ 整合到设置和菜单栏。默认打开，重启、升级和重新开启后保留原有分项选择。支持从旧试用版一次性迁移偏好和模板。
-- 拖动访达窗口时按显示器刷新节奏跟随，空闲时停止逐帧刷新。切换窗口或目录后取消过期的新建操作。
-- 公开 DMG 和 ZIP 可从地址栏新建文件，文件夹内容区的空白处菜单需要另行签名并启用扩展。详见[使用与复验](finder-prototype.md)。
-- 手动检查更新时明确显示 GitHub 版本状态。0.7.1 可以发现本次预览版，0.7.0 和更早版本需要先手动安装。原有 Watch 工程仅同步版本号。
+Mac、iPhone、实时活动、随行与独立 Watch 工程使用同一版本号和构建号。新增随行任务摘要、运行中与历史筛选、手动刷新、设备授权记忆、访达置顶授权助手和独立的灵动岛显示选项。访达地址栏随系统切换颜色。
+
+发布前先在干净的 Git 工作树中核对 `Resources/Info.plist`、两个 Xcode 项目及标签。执行 `make release` 会校验版本，拒绝未提交的工作区、不完整源码、异常目录、链接与常见凭据文件。源码归档取自 Git 的提交内容。公开前还需人工检查图片、日志、文档和 DMG 解包结果，确保不含个人路径、真实地址或签名资料。
+
+终端和图形界面同步验收见 [iPhone 与随行手表](mobile-acceptance.md)。Mac 本地启用 Finder Sync 后，升级必须保留相同签名团队。公开预览版的临时签名无法启用此扩展，地址栏的新建入口仍然可用。
 
 ## 0.7.1 主要变化
 
@@ -31,17 +32,18 @@ make test
 make release
 cd dist
 shasum -a 256 -c SHA256SUMS
-codesign --verify --deep --strict --verbose=2 jiavis-island.app
-lipo -archs jiavis-island.app/Contents/MacOS/jiavis-island
-lipo -archs jiavis-island.app/Contents/Helpers/jiavis
-jiavis-island.app/Contents/Helpers/jiavis doctor
+app="Mac.noindex/Jarvis Island.app"
+codesign --verify --deep --strict --verbose=2 "$app"
+lipo -archs "$app/Contents/MacOS/jiavis-island"
+lipo -archs "$app/Contents/Helpers/jiavis"
+"$app/Contents/Helpers/jiavis" doctor
 ```
 
 测试在临时目录中构造日志和客户端设置，调用调试版 CLI，检查事件、权限、快捷键注册和原生数据传递。测试时需要可用的 macOS 图形会话。安装 Node.js 后还会运行 OpenCode 状态映射测试。Python 3 用于离线模型适配器检查。测试中的模拟问题只在独立目录中传递，覆盖并发、超时、断连、回传、头像重载与隐私切换。
 
 仅装 Command Line Tools 的机器可能出现 SwiftPM 查询 XCTest 平台路径的警告。本仓库通过独立检查程序运行测试。Apple ld 1053.12 在部分 Release 链接中会触发 Layout.cpp 断言，构建脚本对此版本切换到同套工具链的经典链接器。
 
-## Apple Watch
+## 旧版独立 Apple Watch 工程
 
 使用完整 Xcode 和安装好的 watchOS 模拟器运行。Mac 同网测试需要 macOS 15 或更高版本和 Swift 6。测试会启动仅限回环地址的独立 Mac 助手，请依次执行，避免另一轮测试占用同一端口。
 
@@ -59,12 +61,12 @@ make watch-archive
 
 | 文件 | 用途 |
 | --- | --- |
-| dist/jiavis-island.app | 本机运行，正式使用前放到固定位置 |
+| dist/Mac.noindex/Jarvis Island.app | 构建产物，使用 `make install` 更新个人应用目录 |
 | dist/jiavis-island-版本-universal.dmg | 可拖放的磁盘镜像，带 Applications 入口 |
 | dist/jiavis-island-版本-universal.zip | 应用压缩包 |
 | dist/jiavis-island-版本-source.zip | 独立的开源代码目录 |
 | dist/SHA256SUMS | 以上三个分发文件的 SHA-256 |
-| dist/Jarvis-Watch-版本-unsigned.xcarchive | 单独执行 `make watch-archive` 生成的设备检查归档 |
+| dist/Archives.noindex/Jarvis-Watch-版本-unsigned.xcarchive | 单独执行 `make watch-archive` 生成的设备检查归档 |
 
 ## 让已安装的 Mac 版发现下一版
 
@@ -78,8 +80,6 @@ make watch-archive
 本地 ad hoc 签名只便于测试本机产物。外部下载后可能受到 Gatekeeper 限制。向公众分发前需要开发者自行配置 Developer ID，使用 `SIGNING_IDENTITY` 指定签名身份，并按 [Apple 公证流程](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) 对待发布产物完成公证、装订与校验。最终归档变化后重算校验值。仓库不保存证书或凭据，也不自动对外提交或发布。
 
 ## 交互验收清单
-
-- [ ] 打开「访达+」核对开关和权限。临时签名构建应只显示地址栏新建入口，签名构建另验访达扩展启用与关闭。验证同名文件、拖动及重启后恢复。
 
 - [ ] 默认启动检查一次，无更新或断网时保持安静。关闭启动检查后重启，验证仍可手动检查。连续点按不重复下载，关闭弹窗后不再回弹。
 - [ ] 核对版本说明、安装包校验、取消和重试。缓存损坏时不得打开文件。安装前确认用户可以继续使用现有会话。
