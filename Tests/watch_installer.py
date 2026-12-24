@@ -36,6 +36,23 @@ def report_checks():
         assert not changes or "回报版本匹配" not in result
     assert "历史" in installer.watch_status(record, current, now + 1)
     assert "没有收到" in installer.watch_status(None, current)
+    for sample in [None, {**record, "installed": False}]:
+        hint = installer.watch_status(sample, current)
+        assert "Jarvis-Watch-Update.command" in hint and "可用 App" not in hint
+    # An Xcode tunnel failure needs its own instructions. It cannot distinguish
+    # a missing app from an installed watch that is simply offline.
+    calls = []
+    def unavailable(*args):
+        calls.append(args)
+        raise SystemExit("连接超时")
+    with patch.object(installer, "current", unavailable), patch.object(installer, "install") as write:
+        try:
+            installer.update_watch("watch", {})
+        except SystemExit as reason:
+            assert "未改动手表" in str(reason) and "Wi-Fi" in str(reason)
+        else:
+            raise AssertionError("An unreachable watch was reported as installed")
+        assert calls == [("watch", installer.watch_id)] and not write.called
 
 
 def launch_checks():
@@ -86,8 +103,31 @@ def update_check(watch, expected, phone=current, offline=False):
         assert outcome == expected and len(writes) == int(expected == "install")
 
 
+def install_with_sleeping_watch():
+    # --install should try Xcode once even if the original inventory said the
+    # Watch was disconnected. Never treat installation on iPhone as sufficient.
+    devices = [
+        dict(hardwareProperties=dict(udid=udid, deviceType=kind, reality="physical"),
+             connectionProperties=dict(pairingState="paired", tunnelState=tunnel),
+             deviceProperties=dict(developerModeStatus="enabled"))
+        for udid, kind, tunnel in [("phone", "iPhone", "connected"), ("watch", "appleWatch", "disconnected")]
+    ]
+    info = dict(CFBundleShortVersionString=current[0], CFBundleVersion=current[1],
+                WKCompanionAppBundleIdentifier=installer.bundle, NSSupportsLiveActivities=True, JarvisPush="NO")
+    with TemporaryDirectory() as temp, patch.object(sys, "argv", ["check", "--install"]), \
+            patch.multiple(installer, output=Path(temp), team=lambda: "fixture",
+                           run=lambda *a, **kw: None, device=lambda *a: dict(devices=devices),
+                           inspect=lambda *a: info, launch=lambda *a: False), \
+            patch.object(installer, "install") as install, patch.object(installer, "update_watch") as direct, \
+            redirect_stdout(StringIO()):
+        installer.main()
+        install.assert_called_once_with("phone", installer.app, installer.bundle, info)
+        direct.assert_called_once_with("watch", info)
+
+
 with patch.object(installer, "run", side_effect=AssertionError("No Xcode calls")):
     report_checks()
+    install_with_sleeping_watch()
     update_check(("0.8.0", "12"), "install")
     update_check(None, "install")
     update_check(current, "unchanged")
@@ -97,4 +137,4 @@ with patch.object(installer, "run", side_effect=AssertionError("No Xcode calls")
     update_check(None, "blocked", phone=("0.8.0", "12"))
     update_check(("0.8.0", "12"), "blocked", offline=True)
 launch_checks()
-print("✓ Watch · 12 status, 4 diagnostic launch and 8 mock upgrade paths")
+print("✓ Watch · status and connection guidance, 4 diagnostic launch and 9 mock upgrade paths")
