@@ -44,8 +44,9 @@ do {
         let reader = ActivityReader(sources: sources)
         let items = AgentSession.merge(reader.poll() + bridge.sessions(), now: Date())
         if args.first == "doctor" {
-            for (agent,path) in zip(LocalAgent.allCases.filter { !sources.disabled.contains($0) },reader.locations) {
-                print(FileManager.default.isReadableFile(atPath: path.path) ? "✓" : "–", agent.title)
+            for agent in LocalAgent.allCases where !sources.disabled.contains(agent) {
+                let roots = sources.directories(agent,home:FileManager.default.homeDirectoryForCurrentUser)
+                print(roots.contains { FileManager.default.isReadableFile(atPath:$0.path) } ? "✓" : "–", agent.title)
             }
             for (key, group) in Dictionary(grouping: items, by: \.provider).sorted(by: { $0.key < $1.key }) {
                 print(key, group.count, "sessions,", group.filter { $0.state == .working }.count, "active,",
