@@ -25,7 +25,13 @@ final class PhoneWatch: NSObject, ObservableObject, WCSessionDelegate {
     @MainActor private func updateStatus(_ session: WCSession) {
         guard session.activationState == .activated else { summary = "等待系统连接手表"; return }
         if !session.isPaired { summary = "尚未配对 Apple Watch" }
-        else if !session.isWatchAppInstalled { summary = "请在 iPhone 的 Watch 应用安装「Jarvis 随行」" }
+        else if !session.isWatchAppInstalled {
+            #if LOCAL_SIGN_CHECK
+            summary = "尚未检测到「Jarvis 随行」。请在 Mac 上运行 Jarvis-Watch-Update.command 直装到手表。"
+            #else
+            summary = "尚未检测到「Jarvis 随行」。个人开发版请用 Mac 上的 Xcode 直装到手表。"
+            #endif
+        }
         else if session.isReachable { summary = "已连接 Jarvis 随行" + (version.map { " · " + $0 } ?? "") }
         else { summary = "已安装随行版，抬腕打开即可同步" }
 
