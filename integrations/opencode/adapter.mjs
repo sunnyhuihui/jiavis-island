@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-const relative = "jiavis-island.app/Contents/Helpers/jiavis";
+const relative = "Jarvis Island.app/Contents/Helpers/jiavis";
 const executable = [join(homedir(), "Applications", relative), join("/Applications", relative)].find(existsSync);
 
 // Never forward message bodies or tool arguments. Errors can be followed by an idle event.
