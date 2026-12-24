@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+python3 -B scripts/release_source.py
 swift build
 bin="$(swift build --show-bin-path)"
 JIAVIS_CHECK_HELPER="$bin/jiavis" "$bin/IslandChecks"
@@ -12,6 +13,7 @@ else
 fi
 if command -v python3 >/dev/null; then
     python3 -B Tests/model_adapter.py "$bin/jiavis"
+    python3 -B Tests/watch_installer.py
 else
     echo 'Model adapter checks require Python 3. Skipped.' >&2
 fi

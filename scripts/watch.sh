@@ -8,8 +8,8 @@ project=(-project Watch/JarvisWatch.xcodeproj -scheme JarvisWatch -derivedDataPa
 mkdir -p .build
 if [[ "$mode" == archive ]]; then
     version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Resources/Info.plist)"
-    archive="$PWD/dist/Jarvis-Watch-$version-unsigned.xcarchive"
-    mkdir -p dist
+    archive="$PWD/dist/Archives.noindex/Jarvis-Watch-$version-unsigned.xcarchive"
+    mkdir -p dist/Archives.noindex
     xcodebuild -quiet "${project[@]}" -configuration Release -destination 'generic/platform=watchOS' \
         -archivePath "$archive" CODE_SIGNING_ALLOWED=NO archive
     package="$archive/Products/Applications/Jarvis.app"

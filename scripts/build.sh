@@ -10,10 +10,10 @@ if [[ "${JARVIS_CLOUD:-NO}" == YES ]]; then
     fi
     : "${JARVIS_CLOUD_ENVIRONMENT:?Set Development or Production explicitly}"
 fi
-mkdir -p dist .build
+mkdir -p dist/Mac.noindex .build
 stage="$(mktemp -d "$PWD/.build/package.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
-app="$stage/jiavis-island.app"
+app="$stage/Jarvis Island.app"
 mkdir -p "$app/Contents/"{MacOS,Resources,Helpers}
 build_slice() {
     local arch="$1"
@@ -66,8 +66,9 @@ fi
 python3 -B scripts/finder_bundle.py "$app" "$identity" "$timestamp"
 codesign "${args[@]}" --entitlements "$stage/Host.entitlements" "$app"
 codesign --verify --strict --deep --verbose=2 "$app"
-if [[ -d dist/jiavis-island.app ]]; then
-    mv dist/jiavis-island.app "$stage/previous.app"
+product="dist/Mac.noindex/Jarvis Island.app"
+if [[ -d "$product" ]]; then
+    mv "$product" "$stage/previous.app"
 fi
-mv "$app" dist/
-echo "Built $PWD/dist/jiavis-island.app"
+mv "$app" "$product"
+echo "Built $PWD/$product"
