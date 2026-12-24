@@ -125,6 +125,20 @@ def install(udid, product, expected, info):
     print("已从设备回读版本", info["CFBundleShortVersionString"], "构建", info["CFBundleVersion"], flush=True)
 
 
+def update_watch(udid, info):
+    # A paired Watch can be asleep or disconnected. Ask Xcode to establish
+    # its own tunnel before deciding whether an installation is necessary.
+    try:
+        before = current(udid, watch_id)
+    except SystemExit as reason:
+        raise SystemExit("未读到版本，未改动手表。请解锁手表并靠近 Mac，确认 Wi-Fi 已开启、"
+                         "两者网络可互通。Xcode 连上后可单独运行 Jarvis-Watch-Update.command。"
+                         f"\n{reason}") from None
+    if before != version(info):
+        install(udid, companion, watch_id, info)
+    print("手表已核验 Jarvis 随行", *version(info))
+
+
 def companion_record(udid, recent=120, since=0, *, relay=False):
     """Only boolean connectivity, capabilities and companion version from the local sign check."""
     name = "relay-check.json" if relay else "companion-check.json"
@@ -145,7 +159,7 @@ def companion_record(udid, recent=120, since=0, *, relay=False):
 def watch_status(record, pair_version, since=0):
     """A WatchConnectivity state change may still carry an earlier app version."""
     if not record:
-        return "没有收到随行版状态。请在 iPhone 的 Watch → 我的手表核对「Jarvis 随行」。"
+        return "没有收到随行版状态。若尚未安装，请在 Mac 运行 Jarvis-Watch-Update.command 核对并直装。"
     seen = record.get("version")
     if not isinstance(seen, str) or not re.fullmatch(r"\d+(?:\.\d+){0,3} \(\d+(?:\.\d+){0,2}\)", seen):
         seen = None
@@ -157,7 +171,7 @@ def watch_status(record, pair_version, since=0):
     if not record.get("paired"):
         return "iPhone 当前没有配对的 Apple Watch。"
     if not record.get("installed"):
-        return f"iPhone 未检测到随行版。{last}请在 Watch → 我的手表 → 可用 App 中查看。"
+        return f"iPhone 未检测到随行版。{last}个人开发版请在 Mac 运行 Jarvis-Watch-Update.command 直接安装到手表。"
     expected = f"{pair_version[0]} ({pair_version[1]})"
     if seen and seen != expected:
         return f"{last}与 iPhone 的 {expected} 不一致。请核对更新，支持用 Jarvis-Watch-Update.command 只更新手表。"
@@ -239,13 +253,7 @@ def main():
         require(wrist.get("WKCompanionAppBundleIdentifier") == bundle, "随行版本的手机标识不匹配。")
         phone = target(devices, "iPhone")
         require(phone and installed(phone["hardwareProperties"]["udid"], bundle, wrist), "请先连接已安装同版本的 iPhone。")
-        try:
-            before = current(watch_udid, watch_id)
-        except SystemExit as reason:
-            raise SystemExit(f"尚未读取表上版本，未改动设备。请核对手表解锁和 Xcode 连接。{reason}") from None
-        if before != version(wrist):
-            install(watch_udid, companion, watch_id, wrist)
-        print("手表已核验 Jarvis 随行", *version(wrist))
+        update_watch(watch_udid, wrist)
         return
     phone = target(devices, "iPhone")
     require(phone and phone["deviceProperties"].get("developerModeStatus") == "enabled", "请用数据线连接一台已开启开发者模式的 iPhone。")
@@ -280,15 +288,15 @@ def main():
             print("iPhone 已解密 Mac 的最新快照。")
             if not status.get("tasks"):
                 print("需要发起任务时，在 Mac 设置的 iPhone 页点「全部授权并记住…」。")
-    if watch["connectionProperties"].get("tunnelState") == "connected":
+    if mode == ["--install"]:
+        update_watch(watch_udid, wrist)
+    elif watch["connectionProperties"].get("tunnelState") == "connected":
         if installed(watch_udid, watch_id, wrist):
             print("已在手表回读 Jarvis 随行", *version(wrist))
-        elif mode == ["--install"]:
-            install(watch_udid, companion, watch_id, wrist)
         else:
             print("手表还未安装匹配版本。连接后使用 --watch 可只补装随行版。")
     else:
-        since = started if mode in (["--launch"], ["--install"]) else 0
+        since = started if mode == ["--launch"] else 0
         print(watch_status(companion_record(udid, recent=86400), version(info), since))
 
 
