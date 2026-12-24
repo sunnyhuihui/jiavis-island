@@ -120,7 +120,12 @@ final class WorkBuddy {
             if row["role"] as? String == "user" {
                 session.mark(.working, "正在处理", at:time, begin:time)
             } else if row["role"] as? String == "assistant" {
-                session.mark(.working, "整理回复", at:time)
+                // WorkBuddy's bundled headless runner can finish without an
+                // acp-terminal-state or an entry in the desktop database.
+                let message = row["message"] as? [String:Any]
+                let final = row["status"] as? String == "completed" && message?["usage"] is [String:Any]
+                    && (row["tool_calls"] as? [Any] ?? []).isEmpty
+                session.mark(final ? .completed : .working,final ? "本轮结束" : "整理回复",at:time)
             }
         case "reasoning": session.mark(.working, "正在思考", at:time)
         case "function_call":

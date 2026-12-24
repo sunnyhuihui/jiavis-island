@@ -3,7 +3,7 @@ import Foundation
 /// Manage only command entries owned by this app. Never replace a malformed configuration.
 public struct HookInstaller {
     public enum Client: String, CaseIterable, Identifiable {
-        case codex, claude, gemini, cursor, codebuddy, copilot
+        case codex, claude, workbuddy, antigravity, gemini, cursor, codebuddy, copilot
         public var id: String { rawValue }
         public var title: String { Bridge.providers[rawValue] ?? rawValue }
         public var file: String {
@@ -14,6 +14,8 @@ public struct HookInstaller {
             case .gemini: return ".gemini/settings.json"
             case .cursor: return ".cursor/hooks.json"
             case .codebuddy: return ".codebuddy/settings.json"
+            case .workbuddy: return ".workbuddy/settings.json"
+            case .antigravity: return ".gemini/config/hooks.json"
             }
         }
         var events: [String] {
@@ -24,10 +26,18 @@ public struct HookInstaller {
                                   "Notification","SubagentStart","SubagentStop"]
             case .gemini: return ["BeforeAgent","BeforeTool","AfterTool","AfterAgent","Notification"]
             case .cursor: return ["beforeSubmitPrompt","postToolUse","stop"]
-            case .codebuddy: return ["UserPromptSubmit","PreToolUse","PostToolUse","Stop"]
+            case .antigravity: return ["PreInvocation","PreToolUse","PostToolUse","Stop"]
+            case .workbuddy, .codebuddy: return ["UserPromptSubmit","PreToolUse","PostToolUse","Stop"]
             }
         }
     }
+    // Antigravity maps plugin names directly to their event tables.
+    private func namespace(_ client: Client) -> String { client == .antigravity ? "jiavis-island" : "hooks" }
+    private func direct(_ client: Client, _ event: String) -> Bool {
+        client == .cursor || client == .copilot ||
+            (client == .antigravity && (event == "PreInvocation" || event == "Stop"))
+    }
+
     public let home: URL
     public let executable: URL
     public init(home: URL, executable: URL) {
@@ -45,6 +55,10 @@ public struct HookInstaller {
         if event == "PermissionRequest" || (client == .claude && event == "PreToolUse") {
             hook["timeout"] = 100
         }
+        if client == .antigravity {
+            hook["timeout"] = 5
+            return direct(client,event) ? hook : ["matcher":".*","hooks":[hook]]
+        }
         return ["hooks":[hook]]
     }
 
@@ -55,11 +69,11 @@ public struct HookInstaller {
     public func installed(_ client: Client) -> Bool {
         guard let data = try? Data(contentsOf: home.appendingPathComponent(client.file)),
               let root = try? JSONSerialization.jsonObject(with: data) as? Object,
-              let hooks = root["hooks"] as? Object else { return false }
+              let hooks = root[namespace(client)] as? Object, hooks["enabled"] as? Bool != false else { return false }
         return client.events.allSatisfy { event in
             guard let rows = hooks[event] as? [Object] else { return false }
             return rows.contains { row in
-                if client == .cursor || client == .copilot { return ours(row) }
+                if direct(client,event) { return ours(row) }
                 return (row["hooks"] as? [Object])?.contains(where: ours) == true
             }
         }
@@ -78,13 +92,15 @@ public struct HookInstaller {
             guard let parsed = try? JSONSerialization.jsonObject(with: original) as? Object else { throw BridgeError.invalidConfig }
             root = parsed
         }
-        guard root["hooks"] == nil || root["hooks"] is Object else { throw BridgeError.invalidConfig }
-        var hooks = root["hooks"] as? Object ?? [:]
+        let key = namespace(client)
+        guard root[key] == nil || root[key] is Object else { throw BridgeError.invalidConfig }
+        var hooks = root[key] as? Object ?? [:]
+        if enabled && client == .antigravity && hooks["enabled"] as? Bool == false { throw BridgeError.invalidConfig }
         for event in client.events {
             guard hooks[event] == nil || hooks[event] is [Object] else { throw BridgeError.invalidConfig }
             var rows = hooks[event] as? [Object] ?? []
             rows = rows.compactMap { row in
-                if client == .cursor || client == .copilot { return ours(row) ? nil : row }
+                if direct(client,event) { return ours(row) ? nil : row }
                 guard let commands = row["hooks"] as? [Object], commands.contains(where: ours) else { return row }
                 let others = commands.filter { !ours($0) }
                 if others.isEmpty { return nil }
@@ -96,7 +112,7 @@ public struct HookInstaller {
             if rows.isEmpty { hooks.removeValue(forKey: event) }
             else { hooks[event] = rows }
         }
-        if hooks.isEmpty { root.removeValue(forKey: "hooks") } else { root["hooks"] = hooks }
+        if hooks.isEmpty { root.removeValue(forKey: key) } else { root[key] = hooks }
         if (client == .cursor || client == .copilot) && root["version"] == nil && enabled { root["version"] = 1 }
         let encoded = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]) + Data([10])
         guard original != encoded else { return nil }
