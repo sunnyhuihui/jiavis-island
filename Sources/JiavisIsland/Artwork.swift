@@ -21,6 +21,15 @@ final class Artwork: ObservableObject {
         let directory = resources.appendingPathComponent("AgentIcons")
         var icons = [String:NSImage]()
         for key in Bridge.providers.keys {
+            if key == "antigravity" {
+                if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.google.antigravity")
+                    ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.google.antigravity-ide") {
+                    icons[key] = NSWorkspace.shared.icon(forFile:app.path)
+                } else {
+                    icons[key] = NSImage(systemSymbolName:"mountain.2.fill",accessibilityDescription:"Antigravity")
+                }
+                continue
+            }
             let name = key == "copilot" ? "githubcopilot" : key
             guard let image = NSImage(contentsOf:directory.appendingPathComponent(name + ".png")) else { continue }
             image.size = NSSize(width:72,height:72)
@@ -94,6 +103,18 @@ struct ProviderLogo: View {
             .overlay(RoundedRectangle(cornerRadius:size*0.27,style:.continuous).strokeBorder(.black.opacity(0.07)))
             .accessibilityHidden(true)
     }
+}
+
+enum CrownVisibility: String, CaseIterable {
+    case always, active, hidden
+    var title: String {
+        switch self {
+        case .always: return "始终显示"
+        case .active: return "仅工作时"
+        case .hidden: return "隐藏"
+        }
+    }
+    func shows(active: @autoclosure () -> Bool) -> Bool { self == .always || (self == .active && active()) }
 }
 
 enum MascotStyle: String, CaseIterable {

@@ -1,7 +1,7 @@
 import Foundation
 
 public enum LocalAgent: String, Codable, CaseIterable, Identifiable {
-    case codex, claude, workbuddy, gemini
+    case codex, claude, workbuddy, gemini, antigravity
     public var id: String { rawValue }
     public var title: String { Bridge.providers[rawValue] ?? rawValue }
     public var relativePath: String {
@@ -10,6 +10,7 @@ public enum LocalAgent: String, Codable, CaseIterable, Identifiable {
         case .claude: return ".claude/projects"
         case .workbuddy: return ".workbuddy/projects"
         case .gemini: return ".gemini/tmp"
+        case .antigravity: return ".gemini/antigravity/brain"
         }
     }
     public var folderName: String { (relativePath as NSString).lastPathComponent }
@@ -25,6 +26,14 @@ public struct AgentSources: Equatable, Codable {
             return URL(fileURLWithPath:path, isDirectory:true).standardizedFileURL
         }
         return home.appendingPathComponent(agent.relativePath, isDirectory:true).standardizedFileURL
+    }
+
+    public func directories(_ agent: LocalAgent, home: URL) -> [URL] {
+        let primary = directory(agent,home:home)
+        guard agent == .antigravity, folders[agent.rawValue] == nil else { return [primary] }
+        return [primary] + ["antigravity-ide","antigravity-cli"].map {
+            home.appendingPathComponent(".gemini/\($0)/brain",isDirectory:true).standardizedFileURL
+        }
     }
 
     public mutating func select(_ agent: LocalAgent, folder: URL?) {

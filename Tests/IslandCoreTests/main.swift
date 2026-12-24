@@ -220,9 +220,12 @@ try fixture("On-demand activity reads and private content filtering") { root in
         ["type":"tool_use","name":"Read","input":["file_path":"notes.md"]]
     ]]]))
     try clData.write(to:claude)
+    let blob = root.appendingPathComponent(".workbuddy/blobs/aa/" + String(repeating:"a",count:64) + ".png").path
     var wbData = Data()
     for row: [String:Any] in [
-        ["role":"user","type":"message","content":[["type":"text","text":"Task"]]],
+        ["role":"user","type":"message","content":[["type":"text","text":"Task"],
+            ["type":"image_blob_ref","blob_path":blob,"original_filename":"图.png"],
+            ["type":"image_blob_ref","blob_path":"/etc/passwd"]]],
         ["type":"reasoning","text":"never show"],
         ["type":"function_call","name":"Read","arguments":#"{"file_path":"notes.md"}"#],
         ["role":"assistant","type":"message","content":[["type":"output_text","text":"Complete"]]]
@@ -244,6 +247,7 @@ try fixture("On-demand activity reads and private content filtering") { root in
     check(clSteps.map(\.kind) == [.user,.assistant,.tool], "Claude content blocks")
     let wbSteps = reader.steps(for:"workbuddy:wb")
     check(wbSteps.map(\.kind) == [.user,.tool,.assistant], "WorkBuddy text and calls")
+    check(wbSteps.first?.attachments == [.link("图.png",blob,true)],"only genuine WorkBuddy blob references")
     check(!(codexSteps + clSteps + wbSteps).contains { $0.text.contains("never show") }, "no hidden reasoning or tool bodies")
     check(reader.steps(for:"codex:other").isEmpty, "unknown session")
     try append(try record("event_msg",["payload":["type":"agent_message","message":"Second"]]),to:codex)
@@ -414,6 +418,43 @@ try fixture("Key bindings and shelf") { root in
     try Data("broken".utf8).write(to: root.appendingPathComponent("Bindings.json"))
     rejects("corrupt file overwrite") { try Library(root: root).bind(0, target: site) }
 }
+try fixture("Antigravity app, IDE and CLI public conversations") { root in
+    let reader = ActivityReader(home:root,includeTitles:true)
+    for directory in ["antigravity","antigravity-ide","antigravity-cli"] {
+        let id = UUID().uuidString.lowercased()
+        let folder = root.appendingPathComponent(".gemini/\(directory)/brain/\(id)/.system_generated/logs")
+        try LocalData.ensure(folder)
+        let file = folder.appendingPathComponent("transcript.jsonl")
+        let start = try record("USER_INPUT",["created_at":format.string(from:now-4),
+            "content":"<USER_REQUEST>What changed?</USER_REQUEST><additional_metadata>private</additional_metadata>"])
+        try start.write(to:file)
+        let key = "antigravity:" + id
+        let first = reader.poll(now:now,rescan:true).first { $0.id == key }
+        check(first?.state == .working && first?.title == "What changed?", "Antigravity hidden log directory")
+        check((first?.origin == "Antigravity CLI") == (directory == "antigravity-cli"),"only native agy history can resume in agy")
+        try append(record("SYSTEM_MESSAGE",["content":"internal context","created_at":format.string(from:now-3)]),to:file)
+        try append(record("PLANNER_RESPONSE",["content":"Public answer","thinking":"private","status":"DONE",
+            "created_at":format.string(from:now-1)]),to:file)
+        check(reader.poll(now:now,changed:[file]).first { $0.id == key }?.state == .completed, "agent response closes turn")
+        check(reader.steps(for:key).map(\.text) == ["What changed?","Public answer"],"no internal fields")
+        let dbURL = root.appendingPathComponent(".gemini/\(directory)/conversation_summaries.db")
+        var db: OpaquePointer?
+        check(sqlite3_open(dbURL.path,&db) == SQLITE_OK,"isolated agy summaries")
+        let ddl = """
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE conversation_summaries (conversation_id TEXT, workspace_uris TEXT, title TEXT, status TEXT, last_modified_time TEXT);
+        INSERT INTO conversation_summaries VALUES ('\(id)','["file:///project%20one"]','Public title','CASCADE_RUN_STATUS_IDLE','2026-01-03 01:02:03.000123+00:00');
+        """
+        check(sqlite3_exec(db,ddl,nil,nil,nil) == SQLITE_OK,"native agy metadata schema")
+        sqlite3_close(db)
+        let enriched = reader.poll(now:now,changed:[dbURL]).first { $0.id == key }
+        check(enriched?.cwd == "/project one" && enriched?.title == "Public title","resolve native workspace, including spaces")
+        let bridge = Bridge(root:root)
+        _ = try bridge.process(["conversationId":id,"hookEventName":"PreInvocation","workspacePaths":[root.path]],
+                                provider:"antigravity",now:now)
+        check(bridge.sessions(now:now).contains { $0.id == key && $0.cwd == root.path && $0.isLive },"native camelCase hook")
+    }
+}
 try fixture("Non-destructive agent configuration") { root in
     let helper = root.appendingPathComponent("我的工具's app/jiavis")
     let installer = HookInstaller(home: root, executable: helper)
@@ -451,7 +492,7 @@ if let binary = ProcessInfo.processInfo.environment["JIAVIS_CHECK_HELPER"] {
         func dispatch(_ client: HookInstaller.Client, _ event: String, _ row: [String: Any]) throws -> String {
             let cfg = try Data(contentsOf: root.appendingPathComponent(client.file))
             let config = try JSONSerialization.jsonObject(with: cfg) as! [String:Any]
-            let hooks = config["hooks"] as! [String:[[String:Any]]]
+            let hooks = config[client == .antigravity ? "jiavis-island" : "hooks"] as! [String:[[String:Any]]]
             let entry = hooks[event]!.last!
             let command = (entry["command"] as? String) ?? (entry["hooks"] as! [[String:Any]])[0]["command"] as! String
             let process = Process()
@@ -483,9 +524,13 @@ if let binary = ProcessInfo.processInfo.environment["JIAVIS_CHECK_HELPER"] {
         input["tool_name"] = "Bash"
         try check(try dispatch(.claude, "PermissionRequest", input) == "{}\n", "never approve commands")
         try check(try dispatch(.codebuddy,"Stop",input) == "{}\n", "CodeBuddy stop")
+        try check(try dispatch(.workbuddy,"UserPromptSubmit",input) == "{}\n","WorkBuddy own hook")
+        for kind in ["PreInvocation","PreToolUse","PostToolUse","Stop"] {
+            try check(try dispatch(.antigravity,kind,["conversationId":"ag-fixture","cwd":root.path]) == "{}\n","Antigravity event")
+        }
         try check(try dispatch(.gemini,"BeforeAgent",input) == "{}\n", "Gemini start")
         try check(try dispatch(.cursor,"beforeSubmitPrompt",["conversation_id":"cursor-id"]).contains("\"continue\":true"), "Cursor prompt")
-        check(bridge.sessions().count == 5, "one isolated event per client")
+        check(bridge.sessions().count == 7, "one isolated event per client")
         check(bridge.sessions().filter { $0.state == .waiting }.count == 2, "pending requests")
         check(bridge.sessions().first { $0.provider == "CodeBuddy" }?.state == .completed, "client completion")
         let copilot = ["sessionId":"cop", "cwd":root.path]
@@ -522,6 +567,13 @@ try fixture("Title lookup, paired sources and deduplicated alerts") { root in
     check(merged == AgentSession.merge([hook, item], now: now + 1), "merge order")
     check(merged.count == 1 && merged.first?.state == .waiting, "no duplicated session")
     check(merged.first?.quota == item.quota && merged.first?.title == item.title, "preserve metadata")
+    var finished = hook
+    finished.origin = "Hook"
+    finished.state = .completed
+    finished.cwd = "/wrong-root"
+    let sourced = AgentSession.merge([finished,item],now:now + 2).first
+    check(sourced?.origin == item.origin && sourced?.cwd == item.cwd && sourced?.state == .completed,
+          "hook updates state, not the provider or workspace used for continuation")
     var notices = Notices()
     check(notices.update([item], now:now).isEmpty, "cold start")
     check(notices.update(merged, now:now + 1).count == 1, "first notice")
@@ -658,7 +710,7 @@ try fixture("WorkBuddy database, transcript, configuration and cached reads") { 
     try settings.save(root:root)
     let muted = ActivityReader(home:root, sources:.load(root:root))
     check(muted.poll(now:now).isEmpty && muted.workBuddyQueries == 0, "disabled source stays unread")
-    settings.disabled = [.codex,.claude,.gemini]
+    settings.disabled = Set(LocalAgent.allCases.filter { $0 != .workbuddy })
     settings.select(.workbuddy,folder:dir.deletingLastPathComponent())
     let custom = ActivityReader(home:root.appendingPathComponent("elsewhere"),sources:settings)
     check(custom.locations == [dir] && custom.poll(now:now).count == 2, "configured provider home")
@@ -797,6 +849,9 @@ try fixture("Current Codex and WorkBuddy message envelopes") { root in
     check(steps.first?.attachments == [.link("","/tmp/test.png",true)],"structured local image")
     let wb = reader.steps(for:"workbuddy:desktop",includeTools:false)
     check(wb.first?.kind == .assistant && wb.first?.text.isEmpty == true,"attachment-only assistant event")
+    try append(try record("message",["role":"assistant","content":"ok","message":["usage":["input_tokens":1]],"status":"completed",
+                                    "timestamp":Int(now.timeIntervalSince1970*1000)]),to:buddy)
+    check(reader.poll(now:now,changed:[buddy]).first(where:{$0.id == "workbuddy:desktop"})?.state == .completed,"headless WorkBuddy message terminal")
     check(wb.first?.attachments == [.link("报告","./report.html",false),.bytes("",Data("ABC".utf8))],"typed file and image")
     check(reader.steps(for:"codex:desktop",limit:2,includeTools:true).map(\.kind) == [.result,.assistant],"optional tools remain available")
     let page = TranscriptPage()
@@ -808,6 +863,35 @@ try fixture("Current Codex and WorkBuddy message envelopes") { root in
     let advanced = reader.steps(for:"codex:desktop",includeTools:false,page:page)
     check(advanced.last?.text == "新增一条" && advanced.dropLast() == steps[...],"incremental public entries")
     check(page.bytesRead == before + UInt64(line.count),"an update only reads the appended bytes")
+    let fileOnly = "# Files mentioned by the user:\n## notes.md: /tmp/my project/notes.md\n## bad: /tmp/unrelated.txt\n\n## My request:\n阅读文档。"
+    try append(try completed("UserMessage",[["type":"text","text":fileOnly]]),to:log)
+    _ = reader.poll(now:now,changed:[log])
+    let fileInput = reader.steps(for:"codex:desktop",includeTools:false,page:page)
+    check(fileInput.last?.text == "阅读文档。" && fileInput.last?.attachments == [.link("notes.md","/tmp/my project/notes.md",false)],
+          "Codex header-only document keeps exact link and drops mismatched metadata")
+    func fragment(_ text: String, phase: String = "commentary") throws -> Data {
+        try record("event_msg",["payload":["type":"agent_message_content_delta","item_id":"stream","phase":phase,"delta":text]])
+    }
+    let checkpoint = page.bytesRead
+    let first = try fragment("实时") + fragment("内部",phase:"analysis")
+    try append(first,to:log)
+    _ = reader.poll(now:now,changed:[log])
+    check(reader.steps(for:"codex:desktop",includeTools:false,page:page).last?.text == "实时","first public delta before completion")
+    let second = try fragment("回复")
+    try append(second,to:log)
+    _ = reader.poll(now:now,changed:[log])
+    let partial = reader.steps(for:"codex:desktop",includeTools:false,page:page)
+    check(partial.last?.text == "实时回复" && partial.count == fileInput.count+1 && page.bytesRead == checkpoint + UInt64(first.count+second.count),
+          "stream only appends new bytes, no private fragments or duplicates")
+    check(reader.steps(for:"codex:desktop",includeTools:false).last?.text == "实时回复","enter while streaming")
+    try append(try completed("AgentMessage",[["type":"Text","text":"实时回复完毕"]]),to:log)
+    _ = reader.poll(now:now,changed:[log])
+    let complete = reader.steps(for:"codex:desktop",includeTools:false,page:page)
+    check(complete.last?.text == "实时回复完毕" && complete.dropLast() == fileInput[...],"final replaces partial")
+    let wbChunk = try record("stream_event",["event":["type":"content_block_delta","delta":["type":"text_delta","text":"片段"]]])
+    try append(wbChunk,to:buddy)
+    _ = reader.poll(now:now,changed:[buddy])
+    check(reader.steps(for:"workbuddy:desktop",includeTools:false).last?.text == "片段","WorkBuddy public delta")
     let replaced = try record("session_meta",["payload":["id":"desktop","cwd":root.path]]) + line
     try replaced.write(to:log,options:.atomic)
     _ = reader.poll(now:now,changed:[log])
@@ -975,5 +1059,6 @@ try fixture("GitHub release selection and package integrity") { root in
     }
 }
 
+try mobileChecks()
 try finderChecks()
 print("✓ Single modifier taps, chords and cancellation\nPASS · \(count) checks")

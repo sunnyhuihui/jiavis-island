@@ -53,7 +53,17 @@ final class TurnRelay: ObservableObject {
         let id = item.id
         guard command.valid, !model.hideProjects, sending[id] == nil,
               let active = model.activity.first(where:{ $0.id == id }), model.selected?.id == id,
-              Self.sameTurn(item,active), DesktopTurn.bundle(active) != nil else { return }
+              Self.sameTurn(item,active) else { return }
+        if model.runs.owns(id) {
+            sending[id] = UUID()
+            model.runs.send(command,item:active) { [weak self] result in
+                self?.sending[id] = nil
+                self?.results[id] = result
+                if result == .sent { self?.drafts[id] = nil }
+            }
+            return
+        }
+        guard DesktopTurn.bundle(active) != nil else { return }
         if route == .handoff { transfer(command,item:item,model:model); return }
         let token = UUID()
         sending[id] = token
@@ -100,11 +110,12 @@ struct TurnComposer: View {
     private var busy: Bool { relay.sending[item.id] != nil }
     private var result: TurnResult? { relay.results[item.id] }
     private var canSend: Bool { TurnCommand.steer(text).valid && !busy }
-    private var handoff: Bool { route == .handoff || result == .noConnection || result == .uncertain || result == .changed }
+    private var handoff: Bool { !model.runs.owns(item.id) && (route == .handoff || result == .noConnection || result == .uncertain || result == .changed) }
     private var label: String {
         if busy { return "正在核对目标会话…" }
         if text.utf8.count > 8192 { return "指引过长，请缩短到 8 KB 内" }
         if let result { return result.message }
+        if model.runs.owns(item.id) { return "由 iPhone 发起 · 实时输出" }
         switch route {
         case .appServer: return "Codex 本机服务 · 当前轮次"
         case .desktop: return "桌面控制 · 仅限客户端当前打开的会话"

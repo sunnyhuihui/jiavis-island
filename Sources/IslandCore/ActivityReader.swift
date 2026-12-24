@@ -6,8 +6,9 @@ public final class ActivityReader {
     private let agents: [LocalAgent]
     private let includeTitles: Bool
     private let buddy: WorkBuddy?
+    private let gravity: [Antigravity]
     public var workBuddyQueries: Int { buddy?.queries ?? 0 }
-    public var watchPaths: [URL] { roots + (buddy?.paths ?? []) }
+    public var watchPaths: [URL] { roots + (buddy?.paths ?? []) + gravity.flatMap(\.paths) }
     private let manager = FileManager.default
     private let nameIndex: URL?
     private var titles: [String:String] = [:]
@@ -22,8 +23,17 @@ public final class ActivityReader {
     public init(home: URL = FileManager.default.homeDirectoryForCurrentUser, includeTitles: Bool = false,
                 sources: AgentSources = AgentSources()) {
         self.includeTitles = includeTitles
-        agents = LocalAgent.allCases.filter { !sources.disabled.contains($0) }
-        roots = agents.map { sources.directory($0, home:home) }
+        var clients = LocalAgent.allCases.filter { !sources.disabled.contains($0) }
+        var paths = clients.map { sources.directory($0, home:home) }
+        if clients.contains(.antigravity) {
+            for path in sources.directories(.antigravity,home:home).dropFirst() {
+                clients.append(.antigravity)
+                paths.append(path)
+            }
+        }
+        agents = clients
+        roots = paths
+        gravity = zip(clients,paths).compactMap { $0.0 == .antigravity ? Antigravity(root:$0.1) : nil }
         nameIndex = includeTitles && agents.contains(.codex)
             ? sources.directory(.codex, home:home).deletingLastPathComponent().appendingPathComponent("session_index.jsonl") : nil
         buddy = agents.contains(.workbuddy) ? WorkBuddy(logs:sources.directory(.workbuddy, home:home), titles:includeTitles) : nil
@@ -43,6 +53,9 @@ public final class ActivityReader {
     }
 
     private func accepts(_ url: URL, _ agent: LocalAgent) -> Bool {
+        if agent == .antigravity {
+            return gravity.contains { $0.id(url) != nil } && url.resolvingSymlinksInPath().standardizedFileURL.path == url.standardizedFileURL.path
+        }
         if agent == .gemini {
             return ["json","jsonl"].contains(url.pathExtension) && url.lastPathComponent.hasPrefix("session-")
                 && url.deletingLastPathComponent().lastPathComponent == "chats"
@@ -83,6 +96,13 @@ public final class ActivityReader {
             let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
             var found: [(URL, Date)] = []
             for (index, root) in roots.enumerated() {
+                if agents[index] == .antigravity {
+                    for url in gravity.first(where:{ $0.root == root })?.files() ?? [] {
+                        if let date = try? url.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate,
+                           now.timeIntervalSince(date) < 86400 { found.append((url.standardizedFileURL,date)) }
+                    }
+                    continue
+                }
                 guard let entries = manager.enumerator(at: root, includingPropertiesForKeys: keys,
                                                       options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
                 for case let url as URL in entries where accepts(url,agents[index]) {
@@ -118,11 +138,21 @@ public final class ActivityReader {
             case .claude: id = AgentSession.claudeID(parent, child: child)
             case .workbuddy: id = "workbuddy:" + stem
             case .gemini: id = "gemini:" + stem
+            case .antigravity: id = "antigravity:" + directory.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent
             }
             func freshLog() -> Log {
                 let session = AgentSession(id: id, provider: agent.title, project: "本机会话",
                     detail: "等待新事件", state: .idle, updatedAt: .distantPast, origin: child != nil ? "子任务" : nil)
-                return Log(session: session, child: child, inode: inode)
+                var log = Log(session:session,child:child,inode:inode)
+                if agent == .antigravity {
+                    log.session.project = "Antigravity"
+                    switch roots[index].deletingLastPathComponent().lastPathComponent {
+                    case "antigravity-ide": log.session.origin = "Antigravity IDE"
+                    case "antigravity-cli": log.session.origin = "Antigravity CLI"
+                    default: log.session.origin = "Antigravity"
+                    }
+                }
+                return log
             }
             var log = files[url] ?? freshLog()
             if log.inode == inode && log.seenSize == size && log.modified == modified { continue }
@@ -194,8 +224,12 @@ public final class ActivityReader {
         if search { readTitles() }
         var regular: [AgentSession] = []
         var work: [AgentSession] = []
-        for log in files.values {
+        for index in gravity { index.refresh(titles:includeTitles) }
+        for (url,log) in files {
             var entry = log.session
+            if entry.id.hasPrefix("antigravity:") {
+                gravity.first { $0.id(url) != nil }?.enrich(&entry,titles:includeTitles)
+            }
             if entry.id.hasPrefix("workbuddy:") { work.append(entry); continue }
             entry.title = titles[entry.id] ?? entry.title
             regular.append(entry)
@@ -337,6 +371,12 @@ public final class ActivityReader {
         guard !data.isEmpty, data.count <= 256 * 1024 else { return }
         guard let row = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         if agent == .gemini { parseGemini(row,log:&log); return }
+        if agent == .antigravity {
+            guard let raw = row["created_at"] as? String, let time = dates.date(from:raw) ?? plain.date(from:raw),
+                  time >= log.session.updatedAt else { return }
+            Antigravity.parse(row,time:time,session:&log.session,titles:includeTitles)
+            return
+        }
         guard let kind = row["type"] as? String else { return }
         if codex && !["event_msg", "session_meta", "response_item"].contains(kind) { return }
         let payload = codex ? (row["payload"] as? [String: Any] ?? [:]) : row

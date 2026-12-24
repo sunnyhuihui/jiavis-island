@@ -16,6 +16,7 @@ struct WatchPage: View {
         case .compare: return "核对两端数字"
         case .nearby: return "已连接 · 同网"
         case .cloud: return "已连接 · iCloud"
+        case .phone: return "通过 iPhone 连接"
         }
     }
     var body: some View {
@@ -29,7 +30,7 @@ struct WatchPage: View {
                     }
                     Spacer()
                     if hub.active { Button("发送测试提醒") { hub.test() } }
-                    if hub.link != .off {
+                    if hub.link != .off && hub.link != .phone {
                         Button(hub.active ? "断开" : "取消") { hub.disconnect() }
                     }
                 }
@@ -74,6 +75,7 @@ struct WatchPage: View {
                     case .starting: ProgressView().controlSize(.small)
                     case .nearby:
                         caption("手表打开 Jarvis 时刷新，连接将在 \(hub.expires.formatted(date:.omitted,time:.shortened)) 结束。Mac 退出或切换网络后请重新配对。")
+                    case .phone: caption("抬腕打开「Jarvis 随行」可查看进行中和历史任务、处理审批。配对与权限在「iPhone」页管理。")
                     case .cloud: caption("使用个人 iCloud 私有数据库。推送可能延迟，过期后只能回到 Mac 处理。")
                     }
                 }
@@ -107,8 +109,12 @@ struct WatchPage: View {
                 }
                 caption("只允许核对项目中的普通文档和指定查询命令。其他操作回 Mac 处理。连接前可更改回复选项。")
             }
-            caption(WatchCloud.available ? "同网模式只在前台刷新。iCloud 模式支持系统推送。" :
+            if hub.link == .phone {
+                caption("手机通过蓝牙或网络中转。后台提醒取决于手机与手表的通知设置，打开手表可主动刷新。")
+            } else {
+                caption(WatchCloud.available ? "同网模式只在前台刷新。iCloud 模式支持系统推送。" :
                         "此本地版在手表前台刷新，稍后提醒由手表定时发送。后台任务推送需要两端使用已配置 iCloud 的签名版。")
+            }
         }
         .onAppear(perform:refresh)
     }

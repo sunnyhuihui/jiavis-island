@@ -17,15 +17,21 @@ public struct SessionStep: Equatable {
         self.attachments = attachments
         self.kind = kind
         self.date = date
-        let limit = kind == .tool ? 700 : 24000
+        let limit = kind == .tool ? 700 : kind == .assistant ? 96000 : 24000
         var prefix = String(value.prefix(limit + 1))
+        if kind == .assistant, prefix.count > limit {
+            prefix = "…\n" + String(value.suffix(limit-2))
+        }
         if kind == .assistant && prefix.contains("<oai-mem-citation>") {
             prefix = prefix.replacingOccurrences(of:#"(?s)<oai-mem-citation>.*?(?:</oai-mem-citation>|\z)"#,
                 with:"",options:.regularExpression)
         }
         let trimmed = String(prefix.prefix(limit)).trimmingCharacters(in:.whitespacesAndNewlines)
-        text = Self.sensitive.stringByReplacingMatches(in:trimmed,range:NSRange(trimmed.startIndex...,in:trimmed),
-                                                        withTemplate:"••••") + (prefix.count > limit ? "…" : "")
+        text = Self.redacted(trimmed) + (prefix.count > limit ? "…" : "")
+    }
+
+    public static func redacted(_ value: String) -> String {
+        sensitive.stringByReplacingMatches(in:value,range:NSRange(value.startIndex...,in:value),withTemplate:"••••")
     }
 
     private static let sensitive = try! NSRegularExpression(
@@ -37,6 +43,7 @@ public final class TranscriptPage {
     fileprivate var key = ""
     fileprivate var end: UInt64 = 0
     fileprivate var steps = [SessionStep]()
+    fileprivate var partial: (id:String,text:String)?
     public fileprivate(set) var bytesRead: UInt64 = 0
     public fileprivate(set) var hasEarlier = false
     public init() {}
@@ -61,6 +68,7 @@ enum Transcript {
             page?.key = ""
             page?.end = 0
             page?.steps = []
+            page?.partial = nil
             page?.hasEarlier = false
         }
         if legacyJSON && size > budget { return [] }
@@ -74,6 +82,9 @@ enum Transcript {
         fractional.formatOptions = [.withInternetDateTime,.withFractionalSeconds]
         // Newest first. Count *visible* messages instead of raw log records.
         var steps = [SessionStep]()
+        var chunks = [String]()
+        var part: String?
+        var boundary = false
         func insert(_ item: SessionStep) {
             if let previous = steps.last, agent == .codex, previous.kind == .assistant, item.kind == .assistant,
                previous.text == item.text, (previous.attachments.isEmpty || previous.attachments == item.attachments ||
@@ -84,10 +95,17 @@ enum Transcript {
             if !item.text.isEmpty || !item.attachments.isEmpty { steps.append(item) }
         }
         func consume(_ row: Row) {
+            if !boundary, let (id,fragment) = delta(row,agent:agent) {
+                if part == nil { part = id }
+                if part == id { chunks.append(fragment) }
+                return
+            }
             let entries = display(row,agent:agent,includeTools:includeTools).filter { includeTools || ($0.0 != .tool && $0.0 != .result) }
             let files = attachments(row,agent:agent)
             guard !entries.isEmpty || !files.isEmpty else { return }
-            let date = ActivityReader.timestamp(row["timestamp"]) ?? (row["timestamp"] as? String).flatMap {
+            if !files.isEmpty || entries.contains(where:{ $0.0 == .user || $0.0 == .assistant }) { boundary = true }
+            let rawDate = row["timestamp"] ?? row["created_at"]
+            let date = ActivityReader.timestamp(rawDate) ?? (rawDate as? String).flatMap {
                 fractional.date(from:$0) ?? iso.date(from:$0)
             }
             let owner = entries.firstIndex(where:{ $0.0 == .user || $0.0 == .assistant })
@@ -130,9 +148,16 @@ enum Transcript {
             }
         }
         if let page, append && start == cursor {
+            if !boundary, let prior = page.partial, part == nil || part == prior.id {
+                part = prior.id
+                chunks.append(prior.text)
+            }
             for prior in page.steps.reversed() where steps.count < limit { insert(prior) }
         }
-        let result = Array(steps.prefix(limit).reversed())
+        // Store the in-flight message separately so a final item replaces it
+        // exactly once, even if the file grows between two deltas.
+        let partial = part.map { (id:$0,text:String(chunks.reversed().joined().suffix(96000))) }
+        var result = Array(steps.prefix(limit).reversed())
         if let page {
             let carried = append && start == cursor && page.hasEarlier
             page.hasEarlier = carried || start > cursor || steps.count >= limit
@@ -141,8 +166,32 @@ enum Transcript {
             page.key = key
             page.end = start + UInt64(data.count)
             page.steps = result
+            page.partial = partial
+        }
+        if let partial {
+            let line = SessionStep(.assistant,partial.text)
+            if !line.text.isEmpty { result.append(line) }
+            if result.count > limit { result.removeFirst() }
         }
         return result
+    }
+
+    private static func delta(_ row: Row, agent: LocalAgent) -> (String,String)? {
+        guard visible(row) else { return nil }
+        if agent == .codex {
+            if row["type"] as? String == "event_msg", let event = row["payload"] as? Row, visible(event),
+               ["agent_message_content_delta","agent_message_delta"].contains(event["type"] as? String ?? ""),
+               let value = event["delta"] as? String {
+                return (event["item_id"] as? String ?? "",value)
+            }
+            if row["method"] as? String == "item/agentMessage/delta", let params = row["params"] as? Row, visible(params),
+               let id = params["itemId"] as? String, let value = params["delta"] as? String { return (id,value) }
+        }
+        if agent == .workbuddy, row["type"] as? String == "stream_event", row["parent_tool_use_id"] as? String == nil,
+           let event = row["event"] as? Row, visible(event), event["type"] as? String == "content_block_delta",
+           let data = event["delta"] as? Row, visible(data), data["type"] as? String == "text_delta",
+           let text = data["text"] as? String { return ("",text) }
+        return nil
     }
 
     /// Desktop emits completed user/agent items in addition to CLI event messages.
@@ -164,6 +213,9 @@ enum Transcript {
                   (type == "response_item" && event["type"] as? String == "message" && event["role"] as? String == "assistant")
             else { return [] }
             message = publicItem(event) ?? event
+        case .antigravity:
+            guard ["USER_INPUT","AGENT_RESPONSE","PLANNER_RESPONSE"].contains(type) else { return [] }
+            message = row
         case .workbuddy:
             guard type == "message", ["assistant","user"].contains(row["role"] as? String ?? "") else { return [] }
             message = row
@@ -192,6 +244,13 @@ enum Transcript {
             for obj in items.prefix(40) {
                 if let part = obj as? Row, visible(part) {
                     let type = (part["type"] as? String ?? "").lowercased()
+                    if agent == .workbuddy, ["image_blob_ref","file_blob_ref"].contains(type) {
+                        guard let path = part["blob_path"] as? String,
+                              path.range(of:#"/\.workbuddy/blobs/[0-9a-f]{2}/[0-9a-f]{64}\.[a-zA-Z0-9]+$"#,options:.regularExpression) != nil else { continue }
+                        let label = part["original_filename"] as? String ?? ""
+                        add(path,(label as NSString).lastPathComponent,image:type == "image_blob_ref")
+                        continue
+                    }
                     guard field != "content" || ["image","local_image","input_image","output_image","image_url","file","input_file","document"].contains(type) else { continue }
                     let source = part["source"] as? Row
                     let image = type.contains("image") || field.contains("image")
@@ -206,7 +265,34 @@ enum Transcript {
                 } else if field != "content" { add(obj,"",image:field.lowercased().contains("image")) }
             }
         }
+        // Some Codex desktop versions put file paths only in a user header.
+        // Keep structured entries in preference to a duplicate header.
+        if agent == .codex, ["UserMessage","user_message"].contains(message["type"] as? String ?? "") {
+            let input = text(message["content"] ?? message["message"])
+            if let header = fileHeader(input) {
+                for line in header.split(separator:"\n").prefix(60) where line.hasPrefix("## ") {
+                    guard let split = line.range(of:": /") else { continue }
+                    let name = String(line[..<split.lowerBound].dropFirst(3))
+                    let path = "/" + line[split.upperBound...]
+                    guard name == (path as NSString).lastPathComponent, !name.isEmpty,
+                          !refs.contains(where: { if case .link(_,let raw,_) = $0 { return raw == path }; return false })
+                    else { continue }
+                    add(path,name,image:MessageDocument.imageExtensions.contains((name as NSString).pathExtension.lowercased()))
+                }
+            }
+        }
         return refs
+    }
+
+    private static func fileHeader(_ input: String) -> Substring? {
+        guard input.trimmingCharacters(in:.whitespacesAndNewlines).hasPrefix("# Files mentioned by the user:"),
+              let marker = input.range(of:"\n## My request:") else { return nil }
+        return input[..<marker.lowerBound]
+    }
+
+    private static func userInput(_ body: String) -> String {
+        guard let header = fileHeader(body) else { return body }
+        return String(body[header.endIndex...].dropFirst("\n## My request:".count))
     }
 
     private static func text(_ raw: Any?) -> String {
@@ -251,16 +337,10 @@ enum Transcript {
             switch (type,kind) {
             case ("event_msg","item_completed"):
                 guard let item = publicItem(event) else { return [] }
-                var body = text(item["content"])
-                if item["type"] as? String == "UserMessage" {
-                    if body.trimmingCharacters(in:.whitespacesAndNewlines).hasPrefix("# Files mentioned by the user:"),
-                       let marker = body.range(of:"\n## My request:") {
-                        body = String(body[marker.upperBound...])
-                    }
-                    return [(.user,body)]
-                }
+                let body = text(item["content"])
+                if item["type"] as? String == "UserMessage" { return [(.user,userInput(body))] }
                 return [(.assistant,body)]
-            case ("event_msg","user_message"): return [(.user,text(event["message"]))]
+            case ("event_msg","user_message"): return [(.user,userInput(text(event["message"])))]
             case ("event_msg","agent_message"): return [(.assistant,text(event["message"]))]
             case ("response_item","message") where event["role"] as? String == "assistant":
                 return [(.assistant,text(event["content"]))]
@@ -284,6 +364,11 @@ enum Transcript {
                 default: return nil
                 }
             }
+        case .antigravity:
+            let value = text(row["content"])
+            if type == "USER_INPUT" { return [(.user,Antigravity.request(value))] }
+            guard ["PLANNER_RESPONSE","AGENT_RESPONSE"].contains(type) else { return [] }
+            return [(.assistant,value)]
         case .workbuddy:
             switch type {
             case "message" where row["role"] as? String == "user": return [(.user,text(row["content"]))]

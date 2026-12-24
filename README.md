@@ -1,8 +1,8 @@
 # jiavis-island
 
-**0.7.2 预览版** · [下载 Mac 通用 DMG](https://github.com/sunnyhuihui/jiavis-island/releases/download/v0.7.2/jiavis-island-0.7.2-universal.dmg) · [版本说明与校验值](https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.7.2) · [Watch 模拟器演示](https://github.com/sunnyhuihui/jiavis-island/releases/download/v0.7.0/Jarvis-Watch-0.7.0.mp4)
+**0.9.2 预览版** · [下载 Mac 通用 DMG](https://github.com/sunnyhuihui/jiavis-island/releases/download/v0.9.2/jiavis-island-0.9.2-universal.dmg) · [完整源码](https://github.com/sunnyhuihui/jiavis-island/releases/download/v0.9.2/jiavis-island-0.9.2-source.zip) · [更新说明与校验值](https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.9.2)
 
-Mac 包使用临时签名，尚未通过 Apple 公证，首次打开可能被拦截。[安装前请读](#安装) · Apple Watch 开发版需单独用 Xcode 安装。
+Mac、iPhone、实时活动与 Apple Watch 使用同一版本号。Mac 预览包尚未公证，[首次打开请看这里](#安装)。手机和随行手表需要 Xcode 签名安装，跨网连接使用自己的中继。
 
 ![jiavis-island 贾维斯刘海工作台，展示待确认、进行中、已完成会话和 Codex 剩余额度](docs/images/cover.png)
 
@@ -12,17 +12,22 @@ Mac 包使用临时签名，尚未通过 Apple 公证，首次打开可能被拦
 
 <p align="center"><img src="docs/images/notch.png" alt="工作中的 Jarvis 和小伙伴，橙色数字表示有一条请求等待处理" width="540"></p>
 
-[安装](#安装) · [访达+](docs/finder-prototype.md) · [Apple Watch](docs/watch.md) · [查看会话](#查看会话) · [审批与回复](#审批与回复) · [暂存与历史](#暂存与历史) · [更换头像](#更换头像) · [快速启动](#快速启动) · [接入指南](docs/integrations.md) · [隐私和卸载](docs/privacy.md)
+[安装](#安装) · [访达+](docs/finder-prototype.md) · [iPhone 与 Apple Watch](docs/mobile.md) · [自托管中继](Relay/README.md) · [查看会话](#查看会话) · [审批与回复](#审批与回复) · [暂存与历史](#暂存与历史) · [更换头像](#更换头像) · [快速启动](#快速启动) · [接入指南](docs/integrations.md) · [隐私和卸载](docs/privacy.md)
 
 ## 访达+
 
-打开 **设置 → 访达+**，或从菜单栏选择 **访达+ 设置…**。同一个 Mac 应用就能显示路径栏。初次使用请在此页按需允许「辅助功能」和「自动化 → 访达」。回到访达，把普通文件夹窗口从屏幕顶端稍微向下移。
+**设置 → 访达+** 里有总开关、顶部地址栏和右键新建文件三个开关。关闭总开关会停止跟随，分项选择保留。也可以从菜单栏或地址栏右侧的齿轮直接进入。
 
-地址栏固定白底黑字，当前目录加粗。切换工作台的深浅色主题不会改变地址栏。
+首次开启时点 **授权小窗**，把小窗里的 Jarvis Island 图标拖到系统「辅助功能」列表，打开对应开关。需要在原窗口切换目录时再允许「自动化 → 访达」。系统权限可以在小窗里刷新。若看不到地址栏，把普通访达窗口从屏幕顶端往下移一点。
 
-<p align="center"><img src="docs/images/finder/finder-strip.png" alt="带有路径、新建、复制和设置按钮的访达地址栏" width="690"></p>
+地址栏跟随 macOS 的浅色、深色或自动外观。即便把工作台单独设为深色，浅色访达上的地址栏仍会保持浅色。
 
-<p align="center"><img src="docs/images/finder/finder-plus.png" alt="设置侧栏中的访达+、顶部地址栏、地址栏新建文件和系统权限" width="640"></p>
+<p align="center">
+  <img src="docs/images/finder/strip-light.png" alt="浅色系统下的访达地址栏" width="690"><br>
+  <img src="docs/images/finder/strip-dark.png" alt="深色系统下的访达地址栏" width="690">
+</p>
+
+<p align="center"><img src="docs/images/finder/authorization.png" alt="置顶的授权小窗，可拖动应用图标并检查系统权限" width="394"></p>
 
 - **跳转与复制**　点上级目录跳转，右键复制该级路径。点当前目录或空白处输入路径，回车确认，Esc 取消。
 - **新建文件**　点地址栏的文件加号，或右键地址栏空白处。支持文本、Markdown、Office 文档、代码和自定义模板。同名文件自动加序号。
@@ -30,19 +35,22 @@ Mac 包使用临时签名，尚未通过 Apple 公证，首次打开可能被拦
 
 [开关、授权、支持目录和签名构建说明](docs/finder-prototype.md)
 
-## Apple Watch
+## iPhone 与 Apple Watch
 
-抬腕查看任务提醒。对于可以完整核对的查询或文档读取，直接允许一次或拒绝。其他请求回 Mac 处理。可以在表上设置 5、15 或 30 分钟后提醒。
+离开电脑后，打开 iPhone 看正在跑的任务，读最新回复、预览图片和文件。可以继续已经完成的会话，也可以选择 Codex、WorkBuddy 或 Antigravity 新建任务。Mac 需保持唤醒、在线并运行 Jarvis Island。
 
 <p align="center">
-  <img src="docs/images/watch-home.png" alt="连接 Mac 或离线体验" width="196">
-  <img src="docs/images/watch-request.png" alt="查看项目、命令与剩余确认时间" width="196">
-  <img src="docs/images/watch-receipt.png" alt="核对 Mac 处理回执" width="196">
+  <img src="docs/images/mobile/phone-dark.png" alt="iPhone 工作台" width="160">
+  <img src="docs/images/mobile/conversation.png" alt="实时会话与附件" width="208">
+  <img src="docs/images/mobile/watch-tasks.png" alt="随行手表的进行中和历史任务" width="160">
+  <img src="docs/images/mobile/watch-approval.png" alt="腕上人工确认一次" width="160">
 </p>
 
-以上为模拟器示例。watchOS 10+ 开发版可在前台连接同一局域网中的 Mac（macOS 15+），支持定时提醒。腕上答复默认关闭，需单独启用 Codex 或 Claude Code 审批接入。iCloud 后台推送需另配签名和容器。真机安装、送达与回执仍待验证。
+- **手机配对**　先准备[自托管中继](Relay/README.md)。在 Mac 的「设置 → iPhone」导入自己的连接资料，核对授权后用自己的手机扫码。默认记住这台设备的权限，随时可以逐项关闭或撤销。
+- **抬腕查看任务**　「Jarvis 随行」通过已配对的 iPhone 取得摘要，可切换「进行中」与「历史」，点开查看单项状态。只有仍有效且允许在腕上处理的请求才提供一次允许或拒绝。记住权限不会自动点确认。
+- **同步条件**　手机与 Mac 可使用不同网络。手表需要能联系手机，手机需要能访问中继。未配置 APNs 时请抬腕打开或手动刷新，锁屏时无法保证后台即时提醒。
 
-[安装、配对与权限](docs/watch.md) · [上架步骤](docs/publishing.md) · [产品路线](docs/roadmap.md)
+以上均为演示数据。[安装与使用](docs/mobile.md) · [模拟器验收](docs/mobile-acceptance.md) · [早期独立表端](docs/watch.md) · [上架步骤](docs/publishing.md) · [产品路线](docs/roadmap.md)
 
 ## 安装
 
@@ -50,19 +58,25 @@ Mac 包使用临时签名，尚未通过 Apple 公证，首次打开可能被拦
 
 适用于 macOS 13 及以上的 Apple Silicon 或 Intel Mac。只使用 Mac 版，下载一个 DMG 就够了，无需 Xcode 或 Apple 开发者账号。
 
-1. 从 [v0.7.2 下载页](https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.7.2) 获取 `jiavis-island-0.7.2-universal.dmg`。下方的 Source code 是源码。
-2. 如已安装，先从菜单栏退出旧版。打开 DMG，将 `jiavis-island.app` 拖到「应用程序」。原来装在 `~/Applications` 的用户请在原位置替换，避免启动两份。
+1. 从 [v0.9.2 下载页](https://github.com/sunnyhuihui/jiavis-island/releases/tag/v0.9.2) 获取 `jiavis-island-0.9.2-universal.dmg`。下方的 Source code 是源码。
+2. 从菜单栏退出旧版。打开 DMG，把 `Jarvis Island.app` 拖到「应用程序」。升级时请替换原位置的副本。旧名 `jiavis-island.app` 的用户也可用下方的 `make install` 迁移，避免两份同时运行。
 3. 推出磁盘镜像，从安装目录打开应用。移到屏幕顶部展开工作台，或从菜单栏进入设置。新安装默认关闭全局启动器，可在「设置 → 快速启动」中开启。
 
-**首次打开**　此预览版使用 ad hoc 临时签名，未使用 Developer ID 签名，未公证。仅在确认来源可信、设备策略允许且系统提供该选项时，按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 在「系统设置 → 隐私与安全性」中为此应用选择「仍要打开」。受管理设备请遵循单位要求。遇到损坏或恶意软件警告请停止安装。
+**首次打开**　预览包采用临时签名。核实来源与校验值后，可打开 DMG 中的「首次打开.html」直达「隐私与安全性」。若系统允许，按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 对这一个应用选择「仍要打开」。已有用户可在「设置 → 关于与更新」直达同一页面。若提示损坏、恶意软件或受设备管理，请停止安装。
 
-如需核对下载完整性，在下载目录运行 `shasum -a 256 jiavis-island-0.7.2-universal.dmg`，与同一版本下载页的 `SHA256SUMS` 比对。校验值不能代替开发者签名或公证。
+只想打开系统设置也可以在终端执行下面的命令。它不更改系统安全策略。
+
+```sh
+open 'x-apple.systempreferences:com.apple.preference.security'
+```
+
+如需核对下载完整性，在下载目录运行 `shasum -a 256 jiavis-island-0.9.2-universal.dmg`，与同一版本下载页的 `SHA256SUMS` 比对。校验值不能代替开发者签名或公证。
 
 ### 检查更新
 
 **从 0.7.0 或更早版本升级**，请先按上面的步骤手动安装一次。0.7.1 起，Mac 版默认在每次应用启动时检查一次 [GitHub Releases](https://github.com/sunnyhuihui/jiavis-island/releases)，无需 GitHub 账号。已是最新版本或临时离线时不会弹窗。
 
-- **有新版时**，弹窗显示版本号与更新说明，同时自动下载 Mac 通用 DMG。点「稍后」可取消本次操作。下载完成的安装包会缓存，校验通过后可复用。
+- **有新版时**，弹窗显示版本号与更新说明，同时自动下载 Mac 通用 DMG。点「稍后」可取消本次操作。下载完成的安装包会缓存，校验通过后可复用。 已包含签名访达扩展的安装会提示使用原团队构建，避免临时签名包覆盖右键菜单。
 - **安装新版**，点「打开安装包」，从菜单栏退出旧版，再将应用拖回原位置替换并重新打开。应用不会自行退出或覆盖文件。此流程只更新 Mac 版。
 - **手动检查**，从菜单栏点「检查更新…」，或进入「设置 → 关于与更新」。关闭「启动时自动检查更新」后仍可手动检查。网络出错时，可重试或前往发布页。
 
@@ -73,12 +87,12 @@ Mac 包使用临时签名，尚未通过 Apple 公证，首次打开可能被拦
 准备好 Xcode 或 Apple Command Line Tools，使用 Swift 5.9 及以上版本和 macOS 14 或更新的 SDK。在终端执行以下命令。
 
 ```sh
-git clone --branch v0.7.2 https://github.com/sunnyhuihui/jiavis-island.git
+git clone --branch v0.9.2 https://github.com/sunnyhuihui/jiavis-island.git
 cd jiavis-island
 make install
 ```
 
-`make install` 用本机架构构建、校验签名，安装到 `~/Applications/jiavis-island.app` 并打开。升级同一目录里的旧版时会先退出该副本，保留偏好、绑定和暂存记录。当前默认使用本地临时签名，未做 Apple 公证。
+默认按本机架构安装到 `~/Applications/Jarvis Island.app`，保留偏好、绑定与暂存，拒绝降级。旧版改名后请在「接入 Agent」检查已安装 Hook 的路径。首次从源码启用访达扩展时，准备自己的开发签名并运行 `SIGNING_IDENTITY="Apple Development" make install`。已安装扩展时使用原团队更新。
 
 启动后从屏幕顶部或菜单栏图标打开工作台。启用全局启动器后，若单按修饰键无响应，可用菜单栏的「快速启动」或备用键 **⌥J** 进入。J 已用于直达时备用键改为 **⌃⌥J**。在「设置 → 快速启动」里查看输入监控权限和快捷键占用提示。
 
@@ -132,6 +146,8 @@ make install
 ## 更换头像
 
 <p align="center"><img src="docs/images/appearance.png" alt="外观、头像显示方式、自定义上传与恢复默认" width="550"></p>
+
+进入 **设置 → 外观与图标 → 显示头像**。默认「始终显示」，「仅工作时」会在运行或等待确认时显示，「隐藏」保留状态入口。想把空闲时的面板一起收起，可以另开「空闲时隐藏灵动岛」，之后可从菜单栏打开。
 
 「设置 → 外观与图标」可切换跟随系统、浅色、深色。默认显示 [Jarvis 01](docs/design/README.md) 双人头像，可选单人、按活动量自动切换或优先显示活跃 Agent 图标。工作时眨眼，待确认时轻跳，空闲时闭眼静止。低电量或系统开启「减弱动态效果」时停止动画。
 
@@ -202,6 +218,8 @@ make install
 make test                         # 核心逻辑、命令行、AppKit、OpenCode 和模型适配器
 make build                        # 当前架构的应用，输出到 dist/
 UNIVERSAL=1 make build            # 同时构建 arm64 和 x86_64
+python3 -B scripts/release_source.py  # 核对各端版本号和构建号
+(cd Relay && go test ./... && go vet ./...)  # 自托管中继
 make previews                     # 用示例数据生成 Mac 文档图片
 make watch-demo                   # 打开独立的 Apple Watch 模拟器体验
 make watch-test                   # 验证 Watch UI、通知、同网加密回传和隔离 Hook
@@ -212,6 +230,7 @@ make release                      # 测试并输出通用应用、DMG、ZIP、�
 - `Sources/IslandCore` 负责增量解析、时间和额度、权限策略、接入配置、文件引用和键位存储。
 - `Sources/JiavisIsland` 实现原生面板、全局快捷键、文件拖放、预览、设置和通知。
 - `Sources/IslandBridge` 处理 Hook JSON 和脚本事件。
+- `Mobile` 包含 iPhone、实时活动和随行版 Watch，`Relay` 提供自托管中继与配置示例。安装包不附送服务地址、连接凭据、签名材料或个人会话。
 - `Watch` 是独立的 SwiftUI 手表应用，与 Mac 共用消息结构及传输代码。
 
 欢迎提交最小复现和脱敏事件样例。请勿上传原始会话、配置备份、账号信息或含私人路径的截图。提交前运行 `make test`，发布前参考[验收和发布](docs/release.md)。

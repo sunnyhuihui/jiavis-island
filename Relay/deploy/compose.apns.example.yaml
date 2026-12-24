@@ -1,0 +1,14 @@
+# Opt in only after the mobile target and push credentials use the same environment.
+services:
+  jarvis-island-http:
+    env_file:
+      - ${ISLAND_SECRETS:?provide a private directory outside the repository}/apns.env
+    environment:
+      APNS_KEY_PATH: /run/keys/jarvis.p8
+    volumes:
+      - type: bind
+        source: ${ISLAND_SECRETS:?provide a private directory outside the repository}/jarvis.p8
+        target: /run/keys/jarvis.p8
+        read_only: true
+        bind:
+          create_host_path: false

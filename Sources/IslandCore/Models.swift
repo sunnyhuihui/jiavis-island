@@ -154,6 +154,14 @@ public struct AgentSession: Codable, Identifiable, Equatable {
                 let context = value.contextRemaining ?? old.contextRemaining
                 let older = old.updatedAt > value.updatedAt ? value : old
                 if old.updatedAt > value.updatedAt { value = old }
+                // Hooks may finish a turn after the log was written. Only use
+                // the matching native record to decide where to resume it.
+                if value.origin == "Hook", value.provider == older.provider,
+                   !["Hook","脚本"].contains(older.origin ?? "") {
+                    value.origin = older.origin
+                    value.cwd = older.cwd
+                    value.project = older.project
+                }
                 if older.isLive && value.startedAt == nil {
                     if value.isLive && value.turnID == nil { value.turnID = older.turnID }
                     value.startedAt = older.startedAt

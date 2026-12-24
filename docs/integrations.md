@@ -105,7 +105,7 @@ with Agent("huggingface") as task:
         size = None
 ```
 
-省略会话 ID 时自动生成。自定义应用安装位置可传入 `helper="/path/to/jiavis-island.app/Contents/Helpers/jiavis"`。
+省略会话 ID 时自动生成。自定义应用安装位置可传入 `helper="/path/to/Jarvis Island.app/Contents/Helpers/jiavis"`。
 
 ## OpenCode
 
@@ -118,7 +118,7 @@ with Agent("huggingface") as task:
 应用位于个人应用目录时可执行以下命令。系统安装时把路径前缀替换成 /Applications。
 
 ```sh
-JIAVIS="$HOME/Applications/jiavis-island.app/Contents/Helpers/jiavis"
+JIAVIS="$HOME/Applications/Jarvis Island.app/Contents/Helpers/jiavis"
 "$JIAVIS" doctor
 "$JIAVIS" status
 "$JIAVIS" status --json

@@ -3,6 +3,7 @@ import Quartz
 
 /// A separate key panel keeps the notch nonactivating while Quick Look handles the file.
 final class QuickPreview: NSObject, NSWindowDelegate {
+    var styleWindow: (NSWindow) -> Void = { _ in }
     private var window: PreviewPanel?
     private var content: QLPreviewView?
 
@@ -13,6 +14,7 @@ final class QuickPreview: NSObject, NSWindowDelegate {
         let panel = PreviewPanel(contentRect: NSRect(origin: .zero, size: size),
                                  styleMask: [.titled, .closable, .resizable, .utilityWindow],
                                  backing: .buffered, defer: false)
+        styleWindow(panel)
         panel.isReleasedWhenClosed = false
         panel.title = url.lastPathComponent
         panel.delegate = self

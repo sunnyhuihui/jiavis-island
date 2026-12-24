@@ -6,7 +6,7 @@ import UserNotifications
 import IslandCore
 
 private enum Page: String, CaseIterable {
-    case general = "工作台", appearance = "外观与图标", launch = "快速启动", finder = "访达+", agents = "接入 Agent", rules = "自动确认", watch = "Apple Watch", about = "关于与更新"
+    case general = "工作台", appearance = "外观与图标", launch = "快速启动", finder = "访达+", agents = "接入 Agent", rules = "自动确认", phone = "iPhone", watch = "Apple Watch", about = "关于与更新"
     var icon: String {
         switch self {
         case .general: return "menubar.rectangle"
@@ -15,6 +15,7 @@ private enum Page: String, CaseIterable {
         case .appearance: return "paintpalette"
         case .agents: return "terminal"
         case .rules: return "checkmark.shield"
+        case .phone: return "iphone"
         case .watch: return "applewatch"
         case .about: return "info.circle"
         }
@@ -67,9 +68,10 @@ final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
     func selectFinderPreview() { page = .finder }
     #endif
 
-    func show(agents: Bool = false, finderPage: Bool = false) {
+    func show(agents: Bool = false, phone: Bool = false, finderPage: Bool = false) {
         if finderPage { page = .finder }
         if agents { page = .agents }
+        if phone { page = .phone }
         if !FinderFeature.isLab {
             installed = Set(HookInstaller.Client.allCases.filter { installer.installed($0) })
             openCodeVersion = openCode.installed
@@ -87,6 +89,7 @@ final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
             win.isMovableByWindowBackground = true
             win.contentView = NSHostingView(rootView: PreferencesView(prefs: self, model: model, keys: hotkeys))
             win.center()
+            model.style(win)
             win.delegate = self
             window = win
         }
@@ -104,6 +107,7 @@ final class Preferences: NSObject, NSWindowDelegate, ObservableObject {
             win.styleMask = [.titled, .closable]
             win.title = "软件更新"
             win.isReleasedWhenClosed = false
+            model.style(win)
             win.delegate = self
             win.center()
             updateWindow = win
@@ -245,6 +249,7 @@ struct PreferencesView: View {
                         case .appearance: AppearancePage(model:model,book:model.artwork)
                         case .agents: agents
                         case .rules: rules
+                        case .phone: PhonePage(model:model,hub:model.phone,watch:model.watch)
                         case .watch: WatchPage(model:model,hub:model.watch) { prefs.page = .agents }
                         case .about: about
                         }
@@ -410,15 +415,16 @@ struct PreferencesView: View {
                     JarvisLogo(book:model.artwork,size:54,active:model.animate)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("jiavis-island").font(.system(size: 19, weight: .semibold, design: .rounded))
-                        note("贾维斯刘海工作台 · " + prefs.version)
+                        note("贾维斯刘海工作台 · " + prefs.version + "（" + (Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "开发") + "）")
                     }
                 }
                 Text("本地运行，无需登录。").fontWeight(.medium)
-                note("会话正文、文件和按键留在本机。Apple Watch 连接需主动开启，只同步提醒与必要的审批信息。执行结果以客户端为准。")
+                note("手机和手表连接需主动开启。手机仅在授权后按需读取对话片段。文件内容和键盘输入不随快捷方式同步。执行结果以客户端为准。")
             }
             group { UpdateSettings(updates: prefs.updates) }
             group {
                 Button("打开数据目录") { NSWorkspace.shared.open(model.library.root) }
+                Button("打开系统「隐私与安全性」") { FinderFeature.privacy() }
                 Button("接入与隐私说明") { openGuide() }
                 Button("退出 jiavis-island") { NSApp.terminate(nil) }
             }

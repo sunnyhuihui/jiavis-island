@@ -41,6 +41,7 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
     private var lastIndex = Date.distantPast
     var isVisible: Bool { panel?.isVisible == true }
     var onSettings: () -> Void = {}
+    var styleWindow: (NSWindow) -> Void = { _ in }
     @Published var bindings: [UInt16: LinkTarget]
     @Published var editing = false
     @Published var searching = false
@@ -112,6 +113,7 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
             window.delegate = self
             window.title = "jiavis-island · 快速启动"
+            styleWindow(window)
             panel = window
         }
         guard let panel else { return }
@@ -429,7 +431,7 @@ final class Launcher: NSObject, ObservableObject, NSWindowDelegate {
         let active = workspace.runningApplications.compactMap { app -> URL? in
             guard app.activationPolicy == .regular, !app.isTerminated,
                   let url = app.bundleURL, url.pathExtension == "app",
-                  url.lastPathComponent != "jiavis-island.app" else { return nil }
+                  !["jiavis-island.app", "Jarvis Island.app"].contains(url.lastPathComponent) else { return nil }
             return url.standardizedFileURL
         }
         running = Set(active)

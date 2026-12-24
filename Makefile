@@ -4,10 +4,14 @@ build:
 test:
 	bash scripts/test.sh
 run: build
-	open dist/jiavis-island.app
+	open "dist/Mac.noindex/Jarvis Island.app"
+# Preserve the embedded extension on local upgrades. Explicit signing choices still win.
+ifneq ($(wildcard $(HOME)/Applications/Jarvis\ Island.app/Contents/PlugIns/JarvisFinder.appex),)
+install: export SIGNING_IDENTITY ?= Apple Development
+endif
 install: build
 	swift scripts/Install.swift
-	open "$(HOME)/Applications/jiavis-island.app"
+	open "$(HOME)/Applications/Jarvis Island.app"
 release:
 	bash scripts/release.sh
 previews:

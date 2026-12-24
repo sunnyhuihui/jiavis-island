@@ -9,6 +9,15 @@ if FinderFeature.isLab {
     withExtendedLifetime(lab) { app.run() }
     exit(0)
 }
+if CommandLine.arguments.contains("--phone-qa"), let folder = ProcessInfo.processInfo.environment["JIAVIS_MOBILE_QA"] {
+    do {
+        try SelfCheck.phone(URL(fileURLWithPath:folder),interactive:CommandLine.arguments.contains("--simulator"))
+        exit(0)
+    } catch {
+        print("Phone QA stopped", (error as NSError).domain,(error as NSError).code)
+        exit(1)
+    }
+}
 if CommandLine.arguments.contains("--self-check") {
     try SelfCheck.run()
     exit(0)

@@ -58,6 +58,7 @@ extension IslandModel {
                 let next = SessionStep(kind,request.input,date:request.session.updatedAt)
                 ephemeral[key] = Array(((ephemeral[key] ?? []) + [next]).suffix(40))
                 if selected?.id == key { objectWillChange.send() }
+                phone.changed(key)
             }
             reply(AgentDecision(request.id,.received)) { _ in }
             return

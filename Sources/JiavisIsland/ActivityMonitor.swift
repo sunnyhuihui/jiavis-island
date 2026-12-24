@@ -14,6 +14,8 @@ final class ActivityMonitor {
     private var events: [AgentSession] = []
     private var selection: (id:String,limit:Int,includeTools:Bool,page:TranscriptPage,receive:([SessionStep],Bool) -> Void)?
     private var revision: String?
+    private var phone: (id:String,page:TranscriptPage,receive:([SessionStep]) -> Void)?
+    private var phoneRevision: String?
     private var lastRefresh = Date.distantPast
     private let update: ([AgentSession], [AgentSession]) -> Void
 
@@ -49,7 +51,7 @@ final class ActivityMonitor {
             let urls = (array as? [String] ?? []).map { URL(fileURLWithPath: $0) }
             let full = (0..<count).contains { flags[$0] & UInt32(kFSEventStreamEventFlagMustScanSubDirs) != 0 }
             owner.refresh(changed: urls, rescan: full)
-        }, &context, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.65, flags)
+        }, &context, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.30, flags)
         var started = false
         if let stream {
             FSEventStreamSetDispatchQueue(stream, queue)
@@ -81,6 +83,33 @@ final class ActivityMonitor {
         DispatchQueue.main.async { selection.receive(steps,hasEarlier) }
     }
 
+    // A phone read must not change the selected Mac transcript.
+    func mobileSteps(_ id: String, receive: @escaping ([SessionStep]) -> Void) {
+        queue.async { [self] in
+            let steps = reader.steps(for:id,limit:12,includeTools:false,page:TranscriptPage())
+            DispatchQueue.main.async { receive(steps) }
+        }
+    }
+
+    // Independent incremental cursor, so opening a phone detail never steals
+    // the visible Mac conversation and an idle session incurs no log reads.
+    func follow(_ id: String?, receive: @escaping ([SessionStep]) -> Void) {
+        queue.async { [self] in
+            phone = id.map { ($0,TranscriptPage(),receive) }
+            phoneRevision = nil
+            publishPhone(force:true)
+        }
+    }
+
+    private func publishPhone(force: Bool = false) {
+        guard let phone else { return }
+        let revision = reader.revision(for:phone.id)
+        guard force || revision != phoneRevision else { return }
+        phoneRevision = revision
+        let rows = reader.steps(for:phone.id,limit:72,includeTools:false,page:phone.page)
+        DispatchQueue.main.async { phone.receive(rows) }
+    }
+
     func rescan() { queue.async { [self] in refresh(rescan: true) } }
 
     private func refresh(changed: [URL] = [], rescan: Bool = false) {
@@ -94,6 +123,7 @@ final class ActivityMonitor {
         let merged = AgentSession.merge(live + events, now: now)
         let alerts = notices.update(merged, now: now)
         publishSteps()
+        publishPhone()
         DispatchQueue.main.async { [update] in update(merged, alerts) }
     }
 

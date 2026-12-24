@@ -1,15 +1,21 @@
 # 访达+ 使用指南
 
-从 **0.7.2** 开始，访达+ 位于工作台应用的 **设置 → 访达+**，就在「快速启动」下方。也可以从菜单栏选「访达+ 设置…」，或点路径栏最右边的齿轮。请先退出早期独立试用版，避免两个地址栏重叠。
+**0.9.2** 中，访达+ 位于工作台应用的 **设置 → 访达+**，在「快速启动」下方。也可以从菜单栏选择「访达+ 设置…」或点路径栏最右边的齿轮。只需运行一份 Jarvis Island。
 
-![访达+ 在设置中的位置](images/finder/finder-plus.png)
+<p><img src="images/finder/strip-light.png" width="680" alt="访达浅色路径栏"><br><img src="images/finder/strip-dark.png" width="680" alt="访达深色路径栏"></p>
+
+路径栏会跟随 macOS 外观变化，独立于工作台皮肤。
 
 ## 找到地址栏
 
-1. 打开「启用访达+」和「顶部地址栏」。在「系统权限」点「前往设置」，为当前安装的应用允许辅助功能。要在原窗口切换目录，再点「请求授权」允许自动化控制访达。旧试用版的系统授权不能直接沿用。
+1. 打开「启用访达+」和「顶部地址栏」。在「系统权限」点「授权小窗」。拖动标题栏可移动小窗，把窗口中的应用图标拖到「辅助功能」列表并打开对应开关。也可以从原页面直接拖动「授权小窗」按钮。要在原窗口切换目录，再点「请求授权」允许自动化控制访达。
 2. 返回后点「刷新状态」，切换到访达，打开个人主目录内的普通本地文件夹。窗口贴顶且没有安全空位时，请把它向下移约 40 点。
 3. 单击上级目录跳转，右键单击某一级复制该级完整路径。双页图标复制当前路径。点当前目录或空白处可输入完整或相对路径，按回车进入，Esc 取消。较长的上级目录收进「•••」。
 4. 在「访达+」下方管理新建文件模板。可以改名、排序、隐藏或添加模板。
+
+<img src="images/finder/authorization.png" width="394" alt="访达授权助手和独立的系统权限状态">
+
+在小窗里点「辅助功能设置」和「定位应用」可直接找到系统页面与已安装的应用。用户拒绝后可按需重新进入设置。产品开关不会替你更改系统权限。
 
 ## 新建文件的两个入口
 
@@ -83,6 +89,6 @@ python3 -B scripts/finder-lab.py --check
 
 ## 分发与签名
 
-当前公开下载包使用本地临时签名。访达原型使用同一团队的 Apple Development 身份为主程序和沙盒扩展分别签名，只做本机验证。直接对外分发前需验证 [Developer ID 签名与分发](https://developer.apple.com/macos/distribution/)和[公证](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)，并在干净的 Mac 上复测加载和升级。
+当前公开下载包使用本地临时签名。本机可使用同一团队的 Apple Development 身份为主程序和沙盒扩展分别签名，只做本机验证。直接对外分发前需验证 [Developer ID 签名与分发](https://developer.apple.com/macos/distribution/)和[公证](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)，并在干净的 Mac 上复测加载和升级。
 
 Mac App Store 需要单独验证[应用沙盒](https://developer.apple.com/documentation/security/app-sandbox)下的目录访问、Apple Events 授权与审核范围。Apple 的 [Finder Sync 使用说明](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/Finder.html)将其定位为文件同步扩展，通用新建菜单存在审核风险。本项目未提交 Mac App Store 审核。

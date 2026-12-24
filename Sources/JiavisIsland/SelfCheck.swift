@@ -141,6 +141,10 @@ enum SelfCheck {
         precondition(wait { restarted.phase == .ready(file) })
         precondition(checks == 2 && downloads == 2 && presentations.last == true)
         restarted.automatic = true
+        let signed = SoftwareUpdate(version:"0.7.1",defaults:defaults,keepsFinderSignature:true,
+                                    latest:{ _ in release },download:{ _ in preconditionFailure("signed extension would be lost") })
+        signed.checkAtLaunch()
+        precondition(wait { signed.phase == .sameSignatureRequired && signed.release?.version == release.version && signed.release?.notes == release.notes })
         let current = SoftwareUpdate(version: "0.7.1", defaults: defaults, latest: { _ in nil })
         current.show = { _ in preconditionFailure("silent when already current") }
         current.checkAtLaunch()
@@ -323,6 +327,118 @@ enum SelfCheck {
         print("✓ Drag swaps, empty targets, physical key recovery, ordered Finder drops and overflow rollback")
     }
 
+    private static func checkPhoneGrants(_ root: URL) throws {
+        let suite = "app.jiavis.grants." + UUID().uuidString
+        let prefs = UserDefaults(suiteName:suite)!
+        defer { prefs.removePersistentDomain(forName:suite) }
+        let key = RelayBox.makeKey()
+        let other = RelayBox.makeKey()
+        let store = PhoneGrantStore(key:key,defaults:prefs)
+        func launch() -> IslandModel {
+            let model = IslandModel(library:Library(root:root),defaults:prefs)
+            model.interactive = true
+            model.phone.attachGrants(key,restoring:true)
+            model.watch.startPhone()
+            return model
+        }
+        let old = launch()
+        precondition(!old.phone.issueTasks && !old.watch.replies && !old.phone.openShortcuts)
+        old.phone.applyAccess(.workbench)
+        precondition(store.load() == .workbench)
+        old.phone.prepareForQuit()
+        old.watch.disconnect()
+        precondition(store.load() == .workbench)
+        precondition(PhoneGrantStore(key:other,defaults:prefs).load() == nil)
+        let second = launch()
+        precondition(second.watch.includeProject && second.phone.readMessages && second.phone.previewFiles)
+        precondition(second.phone.issueTasks && second.phone.turnControl && second.phone.openShortcuts && second.watch.replies)
+        second.watch.errorAlerts = false
+        second.phone.previewFiles = false
+        second.phone.openShortcuts = false
+        second.phone.prepareForQuit()
+        second.watch.disconnect()
+        let third = launch()
+        precondition(!third.phone.previewFiles && !third.phone.openShortcuts && !third.watch.errorAlerts)
+        precondition(third.phone.issueTasks && third.watch.replies)
+        third.watch.includeProject = false
+        precondition(!third.phone.readMessages && !third.phone.issueTasks && !third.phone.turnControl && !third.watch.replies)
+        third.interactive = false
+        third.phone.applyAccess(.workbench)
+        precondition(!third.watch.replies && store.load()?.replies == false)
+        third.hideProjects = true
+        precondition(store.load() == nil && third.watch.link == .off)
+        third.hideProjects = false
+        store.save(.workbench)
+        var saved = prefs.data(forKey:PhoneGrantStore.name)!
+        saved[0] ^= 1
+        prefs.set(saved,forKey:PhoneGrantStore.name)
+        precondition(store.load() == nil)
+        let after = launch()
+        precondition(!after.phone.readMessages && !after.watch.replies)
+        after.watch.disconnect()
+        precondition(store.load() == nil)
+        print("✓ iPhone 与随行手表 · 原配对迁移、重启、关闭选择、换机隔离与撤销")
+    }
+
+    private static func checkFinderAppearance(_ root: URL, _ defaults: UserDefaults) throws {
+        let paste = NSPasteboard.withUniqueName()
+        let bar = FinderBar(pasteboard:paste)
+        let panel = AddressPanel(bar)
+        let other = NSPanel(contentRect:.zero,styleMask:.borderless,backing:.buffered,defer:false)
+        let model = IslandModel(library:Library(root:root),defaults:defaults)
+        model.style(other)
+        let saved = NSApp.appearance
+        let original = model.theme
+        defer {
+            model.theme = original
+            NSApp.appearance = saved
+            panel.close()
+            paste.releaseGlobally()
+        }
+        bar.newFiles = { _ in NSMenu() }
+        bar.display(URL(fileURLWithPath:"/Users/Jarvis/Projects/设计资料/移动端/交付",isDirectory:true))
+        for system in [NSAppearance.Name.darkAqua,.aqua,.darkAqua] {
+            NSApp.appearance = NSAppearance(named:system)
+            let dark = system == .darkAqua
+            model.theme = dark ? .light : .dark
+            precondition(other.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]) != system)
+            precondition(panel.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]) == system)
+            for embedded in [false,true] {
+                bar.inToolbar = embedded
+                bar.layoutSubtreeIfNeeded()
+                let image = bar.bitmapImageRepForCachingDisplay(in:bar.bounds)!
+                bar.effectiveAppearance.performAsCurrentDrawingAppearance { bar.cacheDisplay(in:bar.bounds,to:image) }
+                let fill = image.colorAt(x:image.pixelsWide*79/100,y:image.pixelsHigh/2)!.usingColorSpace(.sRGB)!
+                precondition(dark ? fill.redComponent < 0.25 : fill.redComponent > 0.95)
+                // Check rendered glyphs, too. A resolved light-mode tint can
+                // otherwise persist on a dark background after switching.
+                let xRange = (image.pixelsWide*86/100)..<(image.pixelsWide*96/100)
+                let yRange = (image.pixelsHigh/4)..<(image.pixelsHigh*3/4)
+                let contrast = xRange.contains { x in
+                    yRange.contains { y in
+                        let pixel = image.colorAt(x:x,y:y)!.usingColorSpace(.sRGB)!
+                        return dark ? pixel.redComponent > 0.56 : pixel.redComponent < 0.56
+                    }
+                }
+                precondition(contrast)
+                if let path = ProcessInfo.processInfo.environment["JIAVIS_TEST_RENDER"] {
+                    let output = URL(fileURLWithPath:path,isDirectory:true)
+                    let name = (embedded ? "toolbar-" : "strip-") + (dark ? "dark" : "light")
+                    try image.representation(using:.png,properties:[:])!.write(to:output.appendingPathComponent(name + ".png"))
+                }
+            }
+        }
+        let provider = FinderPermissionHelper.provider(for:Bundle.main.bundleURL)
+        precondition(provider.hasItemConformingToTypeIdentifier("public.file-url"))
+        var file: URL?
+        DropReader.read([provider]) { result in file = try? result.get().resolve() }
+        precondition(wait { file != nil } && file?.path == Bundle.main.bundlePath)
+        let helper = FinderPermissionPanel()
+        precondition(helper.isMovableByWindowBackground && !helper.hidesOnDeactivate && helper.level == .floating)
+        helper.close()
+        print("✓ 访达 · 系统深浅切换、反向皮肤、两种布局的实绘背景、置顶授权助手与应用路径拖放")
+    }
+
     static func run() throws {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("jiavis-ui-" + UUID().uuidString)
         try LocalData.ensure(temp)
@@ -335,8 +451,11 @@ enum SelfCheck {
         try launcherSettings(temp.appendingPathComponent("launcher"), suite: suite + ".launcher")
         try MainActor.assumeIsolated { try updateChecks(temp, suite: suite + ".updates") }
         try checkModel(temp,settings)
-        try FinderBar.exercise(in:temp)
+        try checkPhoneGrants(temp)
         try checkReplies(temp)
+        try phoneDocuments(temp)
+        try FinderBar.exercise(in:temp)
+        try checkFinderAppearance(temp,settings)
         try watch()
         let file = temp.appendingPathComponent("备忘录.txt")
         try Data("preserve me".utf8).write(to: file)
@@ -351,6 +470,17 @@ enum SelfCheck {
         try checkMovement(temp.appendingPathComponent("keys"))
         let library = Library(root: temp)
         let model = IslandModel(library: library, defaults: settings)
+        var collapsed = 0
+        model.close = { precondition(Thread.isMainThread); collapsed += 1 }
+        let launchQueue = DispatchQueue(label:"app.jiavis.check.workspace")
+        launchQueue.async {
+            model.finishAgentJump("WorkBuddy",opened:true)
+            model.finishAgentJump("Antigravity",opened:false)
+        }
+        precondition(wait(for:{ collapsed == 1 && model.error == "无法打开 Antigravity" }))
+        model.error = nil
+        model.close = {}
+        print("✓ Launch Services · panel collapse and launch failure on main queue")
         model.add(dropped!)
         precondition(model.shelf.count == 1)
         model.pin(model.shelf[0])

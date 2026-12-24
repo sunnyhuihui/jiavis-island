@@ -5,7 +5,7 @@ import IslandCore
 /// Main queue, one destination at a time. An event is a projection of a prompt, never authority.
 final class WatchHub: ObservableObject {
     enum Link: Equatable {
-        case off, starting, waiting, compare(String), nearby, cloud
+        case off, starting, waiting, compare(String), nearby, cloud, phone
     }
     @Published private(set) var link: Link = .off
     @Published private(set) var status = ""
@@ -20,10 +20,13 @@ final class WatchHub: ObservableObject {
     private var revision = UUID()
     private var waiter: (() -> Void)?
     private var waitTimeout: DispatchWorkItem?
-    @Published var replies = false
-    @Published var includeProject = false
-    @Published var completionAlerts = true
-    @Published var errorAlerts = true
+    @Published var replies = false { didSet { permissionsChanged() } }
+    @Published var includeProject = false { didSet { permissionsChanged() } }
+    @Published var completionAlerts = true { didSet { permissionsChanged() } }
+    @Published var errorAlerts = true { didSet { permissionsChanged() } }
+    private func permissionsChanged() {
+        if link == .phone { model?.phone.watchAccessChanged() }
+    }
     private weak var model: IslandModel?
     private var generation = UUID()
     private var listener: WatchListener?
@@ -32,12 +35,26 @@ final class WatchHub: ObservableObject {
     private var processing = Set<UUID>()
     private var manual = [String:UUID]()
     private var cloud: WatchCloud?
-    var active: Bool { link == .nearby || link == .cloud }
+    var active: Bool { link == .nearby || link == .cloud || link == .phone }
     var usingCloud: Bool { cloud != nil }
 
     init(_ model: IslandModel) { self.model = model }
 
+    func startPhone() {
+        guard model?.hideProjects == false, link == .off else { return }
+        link = .phone
+        model?.pending.forEach(accepted)
+    }
+
+    func phoneChoice(_ choice: WristChoice, done: @escaping (WristEvent.Result?) -> Void) {
+        guard link == .phone else { done(nil); return }
+        respond(choice) { [weak self] in
+            done(self?.events.first(where:{ $0.id == choice.id })?.result)
+        }
+    }
+
     func disconnect(_ message: String = "") {
+        if link == .phone { model?.phone.close() }
         generation = UUID()
         timeout?.cancel()
         timeout = nil
@@ -49,11 +66,11 @@ final class WatchHub: ObservableObject {
         processing.removeAll()
         events.removeAll()
         manual.removeAll()
-        // A new device must get its own explicit consent for project names and replies.
+        // Stop notifying the phone before resetting defaults for the next device.
+        link = .off
         replies = false
         includeProject = false
         expires = .distantPast
-        link = .off
         address = ""
         status = message
     }

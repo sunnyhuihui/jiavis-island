@@ -78,7 +78,7 @@ public struct Bridge {
 
     public static let providers = [
         "claude": "Claude Code", "gemini": "Gemini CLI", "codex": "Codex",
-        "cursor": "Cursor", "opencode": "OpenCode", "codebuddy": "CodeBuddy",
+        "antigravity": "Antigravity", "cursor": "Cursor", "opencode": "OpenCode", "codebuddy": "CodeBuddy",
         "deepseek": "DeepSeek", "huggingface": "Hugging Face",
         "copilot": "GitHub Copilot CLI", "workbuddy": "WorkBuddy", "custom": "自定义"
     ]
@@ -120,16 +120,18 @@ public struct Bridge {
 
     public func process(_ input: [String: Any], provider: String, event: String? = nil, now: Date = Date()) throws -> Bool {
         guard let title = Self.providers[provider] else { throw BridgeError.unsupportedProvider }
-        let rawID = input["session_id"] ?? input["conversation_id"] ?? input["sessionId"] ?? input["sessionID"]
+        let native = provider == "antigravity"
+        let rawID = native ? input["conversationId"] : (input["session_id"] ?? input["conversation_id"] ?? input["sessionId"] ?? input["sessionID"])
         guard let id = rawID as? String, !id.isEmpty, id.utf8.count <= 512,
-              let kind = event ?? input["hook_event_name"] as? String else { throw BridgeError.invalidEvent }
+              let kind = event ?? input[native ? "hookEventName" : "hook_event_name"] as? String else { throw BridgeError.invalidEvent }
         let script = AgentState(rawValue:kind) != nil
         let name = script && provider == "gemini" ? "Gemini" : title
         let child = provider == "claude" ? input["agent_id"] as? String : nil
         if let child, child.isEmpty || child.utf8.count > 512 { throw BridgeError.invalidEvent }
         if ["subagentstart", "subagentstop"].contains(kind.lowercased()), child == nil { throw BridgeError.invalidEvent }
         let key = provider == "claude" ? AgentSession.claudeID(id, child: child) : provider + ":" + id
-        let cwd = (input["cwd"] as? String) ?? (input["workspace_roots"] as? [String])?.first
+        let folder = input["cwd"] as? String ?? ""
+        let cwd = folder.isEmpty ? (input[native ? "workspacePaths" : "workspace_roots"] as? [String])?.first : folder
         let directory = cwd.flatMap { $0.hasPrefix("/") && $0.utf8.count < 4096 ? $0 : nil }
         let project = directory.map { URL(fileURLWithPath: $0).lastPathComponent } ?? name
         let tool = input["tool_name"] as? String ?? input["toolName"] as? String ?? ""
@@ -137,7 +139,7 @@ public struct Bridge {
         let state: AgentState
         let detail: String
         switch kind.lowercased() {
-        case "userpromptsubmit", "userpromptsubmitted", "beforeagent", "beforesubmitprompt", "working", "session.busy", "agentstart", "subagentstart":
+        case "sessionstart", "preinvocation", "userpromptsubmit", "userpromptsubmitted", "beforeagent", "beforesubmitprompt", "working", "session.busy", "agentstart", "subagentstart":
             state = .working; detail = "正在处理"
         case "pretooluse", "beforetool", "beforeshellexecution":
             let ask = ["AskUserQuestion", "ask_user"].contains(tool)
@@ -175,7 +177,7 @@ public struct Bridge {
             session = prior
             if let directory { session.cwd = directory; session.project = project }
         }
-        let starts = ["userpromptsubmit", "userpromptsubmitted", "beforeagent", "beforesubmitprompt", "agentstart", "subagentstart"]
+        let starts = ["sessionstart", "preinvocation", "userpromptsubmit", "userpromptsubmitted", "beforeagent", "beforesubmitprompt", "agentstart", "subagentstart"]
         let begin = starts.contains(kind.lowercased()) || (state == .working && !session.isLive && kind == "working")
         session.mark(state, detail, at: now, begin: begin ? now : nil)
         try save(session)
